@@ -5,6 +5,9 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # AGENTS.md — copy
 
+Authoritative agent context (Standard §5.7). `CLAUDE.md` imports this file and
+adds only Claude-Code-only notes.
+
 ## Project Identity
 
 `copy` is a Linux-first Rust 2024 CLI that replaces `cp` with parallel copying,
@@ -48,17 +51,20 @@ green before handing work back.
 ## Forbidden Patterns
 
 - Do not ignore filesystem errors in production copy paths. Backup creation, destination removal, xattr preservation, and destination creation failures must propagate.
-- Do not print progress, logs, or diagnostics to stdout when stdout is data. Current code is not fully SFRS-compliant yet; do not make this worse.
+- Do not print progress, logs, or diagnostics to stdout when stdout is data. Current code is not fully CLI-Standard-compliant yet; do not make this worse.
 - Do not add `unwrap()` or `expect()` in production paths for user input, filesystem state, config parsing, or CLI parsing.
 - Do not make `selinux-support` a default feature; it requires system headers.
 - Do not rename `tests/intergration.rs`; the misspelling is part of existing command/docs references.
 - Do not remove upstream MIT attribution or `LICENSES/MIT.txt`.
-- Do not touch unrelated dirty worktree files. In particular, inspect existing changes before editing `CLAUDE.md` or other root docs.
+- Do not touch unrelated dirty worktree files. In particular, inspect existing changes before editing `AGENTS.md` or other root docs.
 
 ## Environment Expectations
 
 - Rust stable with edition 2024 support; README documents Rust 1.85 or later.
 - `cargo`, `rustc`, `clippy`, and `rustfmt` are expected.
+- Use `rg` for search and `fd` for file discovery (per `spacecraft-cli-preference`).
+- `cargo test` is the baseline; `cargo nextest` is not required by this repo.
+- Avoid broad auto-formatting outside Rustfmt-managed Rust files unless the task explicitly calls for it.
 - Nix may be available for ephemeral tooling such as `reuse`; prefer `nix-shell -p reuse --run "reuse lint"` over permanent installs.
 - Default builds need no SELinux system library. All-features builds require libselinux development headers.
 - GNU compatibility scripts in `tests/gnu/*.sh` are standalone and require a built `copy` binary on `PATH`; they are not part of `cargo test`.
