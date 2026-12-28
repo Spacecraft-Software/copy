@@ -131,19 +131,25 @@ fn rewind(mut src_file: std::fs::File, mut dest_file: std::fs::File) -> io::Resu
     Ok(FastCopy::Fallback(src_file, dest_file))
 }
 
-fn lseek(file: &std::fs::File, offset: i64, whence: i32) -> Option<i64> {
+fn lseek(file: &std::fs::File, offset: i64, whence: i32) -> io::Result<i64> {
     use std::os::fd::AsRawFd;
     // lseek64: off_t is 32 bits on some 32-bit glibc targets (armv7).
     let r = unsafe { libc::lseek64(file.as_raw_fd(), offset as libc::off64_t, whence) };
-    (r >= 0).then_some(r as i64)
+    if r >= 0 {
+        Ok(r as i64)
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 /// A file is sparse when its first hole starts before its end. The probe
 /// moves the file offset, so it is reset for the offset-based copy loop.
 fn is_sparse(src_file: &std::fs::File, file_size: u64) -> bool {
     let sparse =
-        matches!(lseek(src_file, 0, libc::SEEK_HOLE), Some(hole) if (hole as u64) < file_size);
-    lseek(src_file, 0, libc::SEEK_SET);
+        matches!(lseek(src_file, 0, libc::SEEK_HOLE), Ok(hole) if (hole as u64) < file_size);
+    // A failed rewind only matters to the copy loop, which uses its own offsets
+    // or rewinds again before the buffered fallback.
+    let _ = lseek(src_file, 0, libc::SEEK_SET);
     sparse
 }
 
@@ -160,8 +166,12 @@ fn copy_sparse(
 ) -> CopyResult<bool> {
     let mut offset: i64 = 0;
     while (offset as u64) < file_size {
-        let Some(data_start) = lseek(src_file, offset, libc::SEEK_DATA) else {
-            break; // ENXIO: only holes remain
+        let data_start = match lseek(src_file, offset, libc::SEEK_DATA) {
+            Ok(start) => start,
+            // ENXIO: only holes remain.
+            Err(e) if e.raw_os_error() == Some(libc::ENXIO) => break,
+            // Any other failure says nothing about the data: copy it all.
+            Err(_) => return Ok(false),
         };
         let data_end = lseek(src_file, data_start, libc::SEEK_HOLE).unwrap_or(file_size as i64);
         let skipped = (data_start - offset) as u64;

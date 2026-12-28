@@ -129,7 +129,12 @@ pub fn apply_preserve_attrs(
         // GNU cp treats POSIX ACLs as part of the mode; --preserve=xattr
         // already copies them along with everything else.
         if !attrs.xattr {
-            preserve_acl(source, destination, src_metadata.is_dir());
+            preserve_acl(source, destination, src_metadata.is_dir()).map_err(|_e| {
+                PreserveError::FailedToPreserve {
+                    path: destination.to_path_buf(),
+                    attribute: "acl".to_string(),
+                }
+            })?;
         }
     }
 
@@ -207,9 +212,9 @@ fn preserve_ownership(destination: &Path, src_metadata: &std::fs::Metadata) -> i
 }
 
 #[cfg(unix)]
-fn preserve_acl(source: &Path, destination: &Path, is_dir: bool) {
+fn preserve_acl(source: &Path, destination: &Path, is_dir: bool) -> io::Result<()> {
     if !xattr::SUPPORTED_PLATFORM {
-        return;
+        return Ok(());
     }
     // Default ACLs only exist on directories; regular files pay one probe.
     let names: &[&str] = if is_dir {
@@ -218,10 +223,16 @@ fn preserve_acl(source: &Path, destination: &Path, is_dir: bool) {
         &["system.posix_acl_access"]
     };
     for name in names {
-        if let Ok(Some(value)) = xattr::get(source, name) {
-            let _ = xattr::set(destination, name, &value);
+        match xattr::get(source, name) {
+            // An ACL the source really has must arrive, as with `cp -p`.
+            Ok(Some(value)) => xattr::set(destination, name, &value)?,
+            Ok(None) => {}
+            // A filesystem without ACL support has none to lose.
+            Err(e) if e.kind() == io::ErrorKind::Unsupported => {}
+            Err(e) => return Err(e),
         }
     }
+    Ok(())
 }
 
 #[cfg(unix)]

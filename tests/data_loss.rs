@@ -137,3 +137,15 @@ fn move_does_not_overwrite_a_file_it_just_moved() {
     assert_eq!(read(path, "d/f"), "X");
     assert_eq!(read(path, "y/f"), "Y");
 }
+
+#[test]
+fn a_recursive_copy_that_leaves_out_a_socket_fails() {
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path();
+    fs::create_dir(path.join("tree")).expect("mkdir");
+    fs::write(path.join("tree/f"), "F").expect("write");
+    let _socket = std::os::unix::net::UnixListener::bind(path.join("tree/sock")).expect("bind");
+
+    assert!(!run("copy", path, &["-r", "tree", "out"]));
+    assert_eq!(read(path, "out/tree/f"), "F", "the rest is still copied");
+}

@@ -68,6 +68,9 @@ pub struct CopyPlan {
     /// file copy; created as hard links to that copy after the files are done.
     pub preserved_links: Vec<HardlinkTask>,
     pub fifos: Vec<FifoTask>,
+    /// Sockets and device nodes left out of a recursive copy; any entry here
+    /// makes the whole copy fail once everything else is copied.
+    pub special_files: Vec<PathBuf>,
     pub total_size: u64,
     pub total_files: usize,
     pub total_symlinks: usize,
@@ -91,6 +94,7 @@ impl CopyPlan {
             hardlinks: Vec::new(),
             preserved_links: Vec::new(),
             fifos: Vec::new(),
+            special_files: Vec::new(),
             total_size: 0,
             total_files: 0,
             total_symlinks: 0,
@@ -241,6 +245,7 @@ impl CopyPlan {
 
     pub fn merge(&mut self, other: CopyPlan) {
         self.files.extend(other.files);
+        self.special_files.extend(other.special_files);
         self.directories.extend(other.directories);
         self.symlinks.extend(other.symlinks);
         self.hardlinks.extend(other.hardlinks);
@@ -367,6 +372,7 @@ fn process_entry(
                 "copy: skipping special file '{}' (not a regular file)",
                 source.display()
             );
+            plan.special_files.push(source.to_path_buf());
             return Ok(());
         }
     }

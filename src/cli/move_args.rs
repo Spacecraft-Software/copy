@@ -22,11 +22,13 @@ const DEFAULT_PARALLEL: usize = 4;
 #[derive(Parser, Debug)]
 #[command(name = "move", version = env!("CARGO_PKG_VERSION"))]
 pub struct MoveArgs {
-    #[arg(help = "Source file(s) or directory(ies)", required = true)]
-    pub sources: Vec<PathBuf>,
-
-    #[arg(help = "Destination file or directory", required = true)]
-    pub destination: PathBuf,
+    /// SOURCE... DEST, or just SOURCE... when -t/--target-directory is given
+    #[arg(
+        value_name = "PATHS",
+        help = "Source file(s) or directory(ies) followed by the destination (or only sources with -t)",
+        required = true
+    )]
+    pub paths: Vec<PathBuf>,
 
     #[arg(
         short = 't',
@@ -204,14 +206,17 @@ impl MoveArgs {
 
         let backup = self.backup.or(config_backup);
 
-        // `-t DIR` moves every SOURCE (including the positional "destination")
-        // into DIR, mirroring the copy binary.
-        let (sources, destination) = if let Some(target) = self.target_directory {
-            let mut sources = self.sources;
-            sources.push(self.destination);
-            (sources, target)
-        } else {
-            (self.sources, self.destination)
+        let mut sources = self.paths;
+        let destination = match self.target_directory {
+            Some(target) => target,
+            None => match sources.pop() {
+                Some(last) if !sources.is_empty() => last,
+                _ => {
+                    return Err(CliError::Validation(
+                        "missing destination operand (or use -t/--target-directory)".to_string(),
+                    ));
+                }
+            },
         };
 
         let options = MoveOptions {

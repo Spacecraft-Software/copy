@@ -105,7 +105,19 @@ fn log_verbose(multi: Option<&MultiProgress>, source: &Path, destination: &Path)
     }
 }
 
-fn execute_copy(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
+fn execute_copy(plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
+    let left_out = plan.special_files.len();
+    run_plan(plan, options)?;
+    // Copying the rest is useful, but exit status 0 would claim a full copy.
+    if left_out > 0 {
+        return Err(CopyError::Io(io::Error::other(format!(
+            "{left_out} special file(s) were not copied"
+        ))));
+    }
+    Ok(())
+}
+
+fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
     // Read the umask now, while single-threaded (see process_umask).
     process_umask();
 
