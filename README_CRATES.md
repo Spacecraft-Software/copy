@@ -31,6 +31,8 @@ Copying 51% ██████████████████████�
 - 📊 Beautiful progress bars (customizable)
 - ⏸️ Resume interrupted transfers
 - 🎯 Exclude patterns (gitignore-style)
+- 🕳️ Sparse files stay sparse, reflink/CoW copies where supported
+- 🧪 Tested against the GNU coreutils `cp` test suite
 - ⚙️ Flexible configuration
 - 🛑 Graceful Ctrl+C handling with resume hints
 
@@ -39,7 +41,7 @@ Copying 51% ██████████████████████�
 
 ### Prerequisites
 
-- **Linux** (kernel 4.5+ recommended for fast copy)
+- **Linux** (kernel 4.5+ recommended for fast copy); macOS builds are experimental
 - **Rust** 1.85 or later (edition 2024)
 
 
@@ -145,10 +147,11 @@ copy -r -p=all photos/ /backup/photos/
 ## Key Options
 ```
 copy [OPTIONS] <SOURCE>... <DESTINATION>
+copy [OPTIONS] -t <DIRECTORY> <SOURCE>...
 
 Arguments:
   <SOURCE>...       Source file(s) or directory(ies)
-  <DESTINATION>     Destination file or directory
+  <DESTINATION>     Destination file or directory (omitted with -t)
 
 Input/Output Options:
   -t, --target-directory <DIRECTORY>
@@ -156,8 +159,12 @@ Input/Output Options:
   -e, --exclude <PATTERN>  Exclude files matching pattern (supports globs, comma-separated)
 
 Copy Behavior:
-  -r, --recursive          Copy directories recursively
+  -r, -R, --recursive      Copy directories recursively
+  -a, --archive            Same as -r --no-dereference --preserve=all
   -j <N>                   Number of parallel operations [default: 4]
+  -v, --verbose            Print each 'src' -> 'dst' as it is copied
+  -u, --update             Copy only when SOURCE is newer than DEST or DEST is missing
+  -n, --no-clobber         Never overwrite an existing file
       --resume             Resume interrupted transfers (checksum verified)
   -f, --force              Remove and retry if destination cannot be opened
   -i, --interactive        Prompt before overwrite
@@ -166,7 +173,7 @@ Copy Behavior:
       --remove-destination Remove destination file before copying
 
 Link and Symlink Options:
-  -s, --symbolic-link [MODE]
+  -s, --symbolic-link[=MODE]
                            Create symlinks instead of copying [auto|absolute|relative]
   -l, --link               Create hard links instead of copying
   -P, --no-dereference     Never follow symbolic links in SOURCE
@@ -175,12 +182,12 @@ Link and Symlink Options:
                            Follow symbolic links only on command line
 
 Preservation:
-  -p, --preserve [ATTRS]   Preserve attributes [default|all|mode,timestamps,ownership,...]
+  -p, --preserve[=ATTRS]   Preserve attributes [default|all|mode,timestamps,ownership,...]
                            Available: mode, ownership, timestamps, links, context, xattr
 
 Backup and Reflink:
-  -b, --backup [MODE]      Backup existing files [none|simple|numbered|existing]
-      --reflink [WHEN]     CoW copy if supported [auto|always|never]
+  -b, --backup[=MODE]      Backup existing files [none|simple|numbered|existing]
+      --reflink[=WHEN]     CoW copy if supported [auto|always|never]
 
 Configuration:
       --config <PATH>      Use custom config file
@@ -252,27 +259,31 @@ Options: `-t`, `-i`, `-f`, `-n`, `-u`, `-b`, `-v`, plus `-j`, `--reflink`, `-e`,
 
 ## Performance
 
-`copy` is built for speed. Quick comparison:
+`copy` is built for speed. Upstream (`cpx`, the same copy engine) measured on a 24-core Linux box (tmpfs, warm cache,
+5 hyperfine runs; `cp` and `copy -j4` are the defaults, `-j16` is what the
+[benchmarks](docs/benchmarks.md) use):
 
-| Task | cp | copy -j16 | speedup |
-|------|-----|-------|-----|
-| VsCode (~15k files) | 1084ms | 263ms | 4.12x |
-| rust (~65k files) | 4.553s | 1.091s  |  4.17x |
+| Tree | files | cp | copy -j4 | copy -j16 |
+|------|-------|----|---------|----------|
+| rust-lang/rust | 63k | 415 ms | 227 ms | **141 ms** |
+| torvalds/linux (2.1 GB) | 96k | 962 ms | 430 ms | **240 ms** |
+| 200k small files | 200k | 942 ms | 520 ms | **262 ms** |
 
-**See [benchmarks.md](docs/benchmarks.md) for detailed methodology and more comparisons.**
+**See [benchmarks.md](docs/benchmarks.md) for methodology and more comparisons.**
 
 ## Documentation
 
 - **[Configuration Guide](docs/configuration.md)** - Complete config reference
 - **[Benchmarks](docs/benchmarks.md)** - Performance analysis and comparisons
+- **[GNU cp compatibility](docs/gnu-compat.md)** - The ported coreutils test suite and the known differences
 - **[Contributing](CONTRIBUTING.md)** - How to contribute
 
 ## Platform Support
 
 | Platform | Status | Notes |
 |----------|--------|-------|
-| **Linux** | ✅ Supported | Fast copy supported for (kernel 4.5+) |
-| macOS | 🔄 Planned | To be released |
+| **Linux** | ✅ Supported | copy_file_range fast path (kernel 4.5+), hole-preserving sparse copies |
+| macOS | 🧪 Experimental | compiles and passes the unit/integration tests in CI; not functionally tested on real hardware. Binaries are on the releases page, feedback welcome |
 | Windows | 🔄 Planned | To be released |
 
 ## Quick Start for Developers

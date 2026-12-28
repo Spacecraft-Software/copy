@@ -2,7 +2,8 @@ use super::exclude::should_exclude;
 use super::helper::with_parents;
 use crate::cli::args::{CopyOptions, FollowSymlink, SymlinkMode};
 use crate::error::{CopyError, CopyResult};
-use jwalk::WalkDir;
+use jwalk::WalkDirGeneric;
+use std::collections::HashMap;
 use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -20,7 +21,15 @@ pub struct FileTask {
     pub source: PathBuf,
     pub destination: PathBuf,
     pub size: u64,
-    pub inode_group: Option<u64>, // For tracking hard link groups
+    /// Source permission bits; the destination is created with them so a
+    /// new file gets `mode & !umask` like GNU cp, even without --preserve.
+    pub mode: u32,
+    /// st_blocks says the file may have holes; only then is the SEEK_HOLE
+    /// probe paid for at copy time.
+    pub sparse: bool,
+    /// (device, inode) of the source when --preserve=links is on, so files
+    /// that are hard links of each other can be re-linked in the copy.
+    pub inode_group: Option<(u64, u64)>,
 }
 
 #[derive(Debug, Clone)]
@@ -42,12 +51,23 @@ pub struct HardlinkTask {
     pub destination: PathBuf,
 }
 
+#[derive(Debug, Clone)]
+pub struct FifoTask {
+    pub source: PathBuf,
+    pub destination: PathBuf,
+    pub mode: u32,
+}
+
 #[derive(Debug)]
 pub struct CopyPlan {
     pub files: Vec<FileTask>,
     pub directories: Vec<DirectoryTask>,
     pub symlinks: Vec<SymlinkTask>,
     pub hardlinks: Vec<HardlinkTask>,
+    /// --preserve=links: later occurrences of an inode already planned as a
+    /// file copy; created as hard links to that copy after the files are done.
+    pub preserved_links: Vec<HardlinkTask>,
+    pub fifos: Vec<FifoTask>,
     pub total_size: u64,
     pub total_files: usize,
     pub total_symlinks: usize,
@@ -69,6 +89,8 @@ impl CopyPlan {
             directories: Vec::new(),
             symlinks: Vec::new(),
             hardlinks: Vec::new(),
+            preserved_links: Vec::new(),
+            fifos: Vec::new(),
             total_size: 0,
             total_files: 0,
             total_symlinks: 0,
@@ -79,32 +101,78 @@ impl CopyPlan {
     }
 
     pub fn add_file(&mut self, source: PathBuf, destination: PathBuf, size: u64) {
-        self.add_file_with_inode(source, destination, size, None);
+        self.add_file_with_inode(source, destination, size, 0o666, false, None);
     }
 
-    // last source wins, if multiple sources collide prevents symlink write-through
-    fn remove_existing_task(&mut self, dest: &Path) {
-        self.symlinks.retain(|t| t.destination != dest);
-        self.hardlinks.retain(|t| t.destination != dest);
-
-        if let Some(pos) = self.files.iter().position(|t| t.destination == dest) {
-            let removed = self.files.remove(pos);
-            self.total_size -= removed.size;
-            self.total_files -= 1;
+    /// Register `dest/a`, `dest/a/b`, ... for `--parents`, each paired with
+    /// the matching source ancestor so its attributes can be preserved.
+    pub fn add_parent_directories(&mut self, destination: &Path, source: &Path) {
+        let skip = if source.is_absolute() { 1 } else { 0 };
+        let mut src_ancestor = if source.is_absolute() {
+            PathBuf::from("/")
+        } else {
+            PathBuf::new()
+        };
+        let mut dest_ancestor = destination.to_path_buf();
+        let comps: Vec<_> = source.components().skip(skip).collect();
+        for comp in comps.iter().take(comps.len().saturating_sub(1)) {
+            src_ancestor.push(comp.as_os_str());
+            dest_ancestor.push(comp.as_os_str());
+            self.add_directory(Some(src_ancestor.clone()), dest_ancestor.clone());
         }
     }
+
+    /// Refuse plans where two sources map to the same destination, like GNU
+    /// cp's "will not overwrite just-created ... with ...". Sorting once is
+    /// O(n log n); the previous per-task linear scan made planning O(n²).
+    pub fn check_collisions(&self) -> CopyResult<()> {
+        let mut dests: Vec<(&Path, &Path)> = self
+            .files
+            .iter()
+            .map(|t| (t.destination.as_path(), t.source.as_path()))
+            .chain(
+                self.symlinks
+                    .iter()
+                    .map(|t| (t.destination.as_path(), t.source.as_path())),
+            )
+            .chain(
+                self.hardlinks
+                    .iter()
+                    .map(|t| (t.destination.as_path(), t.source.as_path())),
+            )
+            .collect();
+        dests.sort_unstable();
+        for pair in dests.windows(2) {
+            if pair[0].0 == pair[1].0 {
+                return Err(CopyError::CopyFailed {
+                    source: pair[1].1.to_path_buf(),
+                    destination: pair[1].0.to_path_buf(),
+                    reason: format!(
+                        "will not overwrite just-created '{}' with '{}'",
+                        pair[1].0.display(),
+                        pair[1].1.display()
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+
     pub fn add_file_with_inode(
         &mut self,
         source: PathBuf,
         destination: PathBuf,
         size: u64,
-        inode_group: Option<u64>,
+        mode: u32,
+        sparse: bool,
+        inode_group: Option<(u64, u64)>,
     ) {
-        self.remove_existing_task(&destination);
         self.files.push(FileTask {
             source,
             destination,
             size,
+            mode,
+            sparse,
             inode_group,
         });
         self.total_size += size;
@@ -119,7 +187,6 @@ impl CopyPlan {
     }
 
     pub fn add_symlink(&mut self, source: PathBuf, destination: PathBuf, kind: SymlinkKind) {
-        self.remove_existing_task(&destination);
         self.symlinks.push(SymlinkTask {
             source,
             destination,
@@ -129,12 +196,38 @@ impl CopyPlan {
     }
 
     pub fn add_hardlink(&mut self, source: PathBuf, destination: PathBuf) {
-        self.remove_existing_task(&destination);
         self.hardlinks.push(HardlinkTask {
             source,
             destination,
         });
         self.total_hardlinks += 1;
+    }
+
+    /// Turn every file whose (device, inode) was already planned into a hard
+    /// link of that first copy. Done once on the complete plan, so the result
+    /// is deterministic regardless of how the parallel copy is scheduled.
+    pub fn link_duplicate_inodes(&mut self) {
+        let mut first_dest: HashMap<(u64, u64), PathBuf> = HashMap::new();
+        let files = std::mem::take(&mut self.files);
+        for task in files {
+            match task.inode_group {
+                Some(key) => match first_dest.get(&key) {
+                    Some(first) => {
+                        self.total_files -= 1;
+                        self.total_size -= task.size;
+                        self.preserved_links.push(HardlinkTask {
+                            source: first.clone(),
+                            destination: task.destination,
+                        });
+                    }
+                    None => {
+                        first_dest.insert(key, task.destination.clone());
+                        self.files.push(task);
+                    }
+                },
+                None => self.files.push(task),
+            }
+        }
     }
 
     pub fn mark_skipped(&mut self, size: u64) {
@@ -143,7 +236,7 @@ impl CopyPlan {
     }
 
     pub fn sort_files_descending(&mut self) {
-        self.files.sort_by_key(|b| std::cmp::Reverse(b.size));
+        self.files.sort_by_key(|f| std::cmp::Reverse(f.size));
     }
 
     pub fn merge(&mut self, other: CopyPlan) {
@@ -151,6 +244,8 @@ impl CopyPlan {
         self.directories.extend(other.directories);
         self.symlinks.extend(other.symlinks);
         self.hardlinks.extend(other.hardlinks);
+        self.preserved_links.extend(other.preserved_links);
+        self.fifos.extend(other.fifos);
         self.total_size += other.total_size;
         self.total_files += other.total_files;
         self.total_symlinks += other.total_symlinks;
@@ -189,6 +284,17 @@ fn calculate_checksum(path: &Path) -> io::Result<u64> {
     }
 
     Ok(hasher.digest())
+}
+
+/// `-u/--update`: the destination exists and is at least as new as the source.
+fn dest_is_up_to_date(destination: &Path, src_metadata: &Metadata) -> bool {
+    match (
+        std::fs::metadata(destination).and_then(|m| m.modified()),
+        src_metadata.modified(),
+    ) {
+        (Ok(dest_modified), Ok(src_modified)) => src_modified <= dest_modified,
+        _ => false,
+    }
 }
 
 pub fn should_skip_file(source: &Path, destination: &Path) -> io::Result<bool> {
@@ -230,42 +336,91 @@ fn process_entry(
         return Ok(());
     }
 
-    let inode_group = if options.preserve.links && cfg!(unix) {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            let inode = metadata.ino();
-            let nlink = metadata.nlink();
-
-            if nlink > 1 { Some(inode) } else { None }
-        }
-        #[cfg(not(unix))]
-        {
-            None
-        }
+    // Handle hard link preservation (nlink is not checked: with -L two
+    // symlinks to one file must also become one inode in the copy).
+    #[cfg(unix)]
+    let inode_group = if options.preserve.links {
+        use std::os::unix::fs::MetadataExt;
+        Some((metadata.dev(), metadata.ino()))
     } else {
         None
     };
+    #[cfg(not(unix))]
+    let inode_group = None;
+
+    #[cfg(unix)]
+    if options.recursive && !metadata.file_type().is_symlink() {
+        use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+        let file_type = metadata.file_type();
+        if file_type.is_fifo() {
+            plan.fifos.push(FifoTask {
+                source: source.to_path_buf(),
+                destination: dest_path,
+                mode: metadata.permissions().mode() & 0o7777,
+            });
+            return Ok(());
+        }
+        if file_type.is_socket() || file_type.is_char_device() || file_type.is_block_device() {
+            // Opening these would block or read device data; GNU cp recreates
+            // them with mknod, which needs root. Skip rather than hang.
+            eprintln!(
+                "copy: skipping special file '{}' (not a regular file)",
+                source.display()
+            );
+            return Ok(());
+        }
+    }
 
     if metadata.file_type().is_symlink() {
         if !matches!(options.follow_symlink, FollowSymlink::Dereference) {
-            if let Some(mode) = options.symbolic_link {
+            if options.hard_link {
+                // GNU cp -l -P hard-links the symlink itself.
+                plan.add_hardlink(source.to_path_buf(), dest_path);
+            } else if let Some(mode) = options.symbolic_link {
                 let kind = symlink_kind_from_mode(source, mode);
                 plan.add_symlink(source.to_path_buf(), dest_path, kind);
             } else {
-                let original_target = std::fs::read_link(source)?;
-                plan.add_symlink(original_target, dest_path, SymlinkKind::PreserveExact);
+                plan.add_symlink(source.to_path_buf(), dest_path, SymlinkKind::PreserveExact);
             }
         }
     } else if options.hard_link {
-        plan.add_hardlink(source.to_path_buf(), dest_path);
+        // link(2) never follows symlinks; with -L/-H link the resolved target.
+        let link_source = if !matches!(options.follow_symlink, FollowSymlink::NoDereference)
+            && source.is_symlink()
+        {
+            source.canonicalize()?
+        } else {
+            source.to_path_buf()
+        };
+        plan.add_hardlink(link_source, dest_path);
     } else if let Some(mode) = options.symbolic_link {
         let kind = symlink_kind_from_mode(source, mode);
         plan.add_symlink(source.to_path_buf(), dest_path, kind);
     } else if options.resume && should_skip_file(source, &dest_path)? {
         plan.mark_skipped(metadata.len());
+    } else if options.update && dest_is_up_to_date(&dest_path, metadata) {
+        // GNU cp -u silently leaves up-to-date destinations alone.
+    } else if options.no_clobber && dest_path.symlink_metadata().is_ok() {
+        // GNU cp -n silently leaves existing destinations alone.
     } else {
-        plan.add_file_with_inode(source.to_path_buf(), dest_path, metadata.len(), inode_group);
+        #[cfg(unix)]
+        let (mode, sparse) = {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            (
+                metadata.permissions().mode() & 0o7777,
+                metadata.blocks() * 512 < metadata.len(),
+            )
+        };
+        #[cfg(not(unix))]
+        let (mode, sparse) = (0o666, false);
+        plan.add_file_with_inode(
+            source.to_path_buf(),
+            dest_path,
+            metadata.len(),
+            mode,
+            sparse,
+            inode_group,
+        );
     }
     Ok(())
 }
@@ -327,10 +482,8 @@ pub fn preprocess_file(
     {
         return Ok(plan);
     }
-    if options.parents
-        && let Some(parent) = dest_path.parent()
-    {
-        plan.add_directory(None, parent.to_path_buf());
+    if options.parents {
+        plan.add_parent_directories(destination, source);
     }
 
     process_entry(
@@ -349,6 +502,28 @@ pub fn preprocess_file(
     Ok(plan)
 }
 
+/// Canonicalize a path that may not exist yet: resolve the nearest existing
+/// ancestor and re-append the missing tail.
+fn canonicalize_missing(path: &Path) -> Option<PathBuf> {
+    let mut tail = Vec::new();
+    let mut cur = path.to_path_buf();
+    loop {
+        if let Ok(canon) = cur.canonicalize() {
+            let mut result = canon;
+            for comp in tail.iter().rev() {
+                result.push(comp);
+            }
+            return Some(result);
+        }
+        let name = cur.file_name()?.to_os_string();
+        tail.push(name);
+        cur = cur.parent()?.to_path_buf();
+        if cur.as_os_str().is_empty() {
+            cur = PathBuf::from(".");
+        }
+    }
+}
+
 pub fn preprocess_directory(
     source: &Path,
     source_root: &Path,
@@ -363,15 +538,43 @@ pub fn preprocess_directory(
         return Ok(plan);
     }
 
+    // `copy -r dir/. dest` and `copy -r . dest` copy the directory's contents
+    // into dest itself, as with GNU cp.
+    let source_is_dot = matches!(
+        source.components().next_back(),
+        Some(std::path::Component::CurDir)
+    ) || source.as_os_str().as_encoded_bytes().ends_with(b"/.");
     let root_destination =
         if options.parents {
             with_parents(destination, source)
+        } else if source_is_dot {
+            destination.to_path_buf()
         } else {
             destination.join(source.file_name().ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidInput, "Invalid source path")
             })?)
         };
 
+    // `copy -r dir dir` or `copy -r dir dir/sub` would recurse into its own copy.
+    if let (Ok(src_canon), Some(dest_canon)) = (
+        source.canonicalize(),
+        canonicalize_missing(&root_destination),
+    ) && dest_canon.starts_with(&src_canon)
+    {
+        return Err(CopyError::CopyFailed {
+            source: source.to_path_buf(),
+            destination: destination.to_path_buf(),
+            reason: format!(
+                "cannot copy a directory, '{}', into itself, '{}'",
+                source.display(),
+                root_destination.display()
+            ),
+        });
+    }
+
+    if options.parents {
+        plan.add_parent_directories(destination, source);
+    }
     plan.add_directory(Some(source.into()), root_destination.clone());
 
     let num_threads = num_cpus::get().min(8);
@@ -396,11 +599,38 @@ pub fn preprocess_directory(
         _ => source.to_path_buf(),
     };
 
-    for entry in WalkDir::new(&walk_root)
+    // Stat entries and apply exclude rules inside the walker's per-directory
+    // callback: it runs on the walker's thread pool, and excluded directories
+    // are pruned before they are descended into.
+    let exclude_rules = options.exclude_rules.clone();
+    let exclude_source = source.to_path_buf();
+    let exclude_walk_root = walk_root.clone();
+    let walker = WalkDirGeneric::<((), Option<Metadata>)>::new(&walk_root)
         .skip_hidden(false)
         .parallelism(jwalk::Parallelism::RayonNewPool(num_threads))
         .follow_links(follow_symlink)
-    {
+        .process_read_dir(move |_depth, _path, _state, children| {
+            if let Some(rules) = &exclude_rules {
+                children.retain(|child| match child {
+                    Ok(child) => {
+                        let path = child.path();
+                        let full_source_path = match path.strip_prefix(&exclude_walk_root) {
+                            Ok(relative) if exclude_walk_root != exclude_source => {
+                                exclude_source.join(relative)
+                            }
+                            _ => path,
+                        };
+                        !should_exclude(&full_source_path, &exclude_source, rules)
+                    }
+                    Err(_) => true,
+                });
+            }
+            for child in children.iter_mut().flatten() {
+                child.client_state = child.metadata().ok();
+            }
+        });
+
+    for entry in walker {
         let entry = entry.map_err(|e| CopyError::CopyFailed {
             source: source.to_path_buf(),
             destination: destination.to_path_buf(),
@@ -419,24 +649,15 @@ pub fn preprocess_directory(
                 reason: "Failed to calculate relative path".to_string(),
             })?;
 
-        let full_source_path = if walk_root != source {
-            source.join(relative)
-        } else {
-            src_path.to_path_buf()
-        };
-
-        if let Some(exclude_rules) = &options.exclude_rules
-            && should_exclude(&full_source_path, source, exclude_rules)
-        {
-            continue;
-        }
-
         let dest_path = root_destination.join(relative);
-        let metadata = entry.metadata().map_err(|e| CopyError::CopyFailed {
-            source: src_path.to_path_buf(),
-            destination: destination.to_path_buf(),
-            reason: format!("Failed to get metadata: {}", e),
-        })?;
+        let metadata = match entry.client_state {
+            Some(ref metadata) => metadata.clone(),
+            None => entry.metadata().map_err(|e| CopyError::CopyFailed {
+                source: src_path.to_path_buf(),
+                destination: destination.to_path_buf(),
+                reason: format!("Failed to get metadata: {}", e),
+            })?,
+        };
 
         if metadata.is_dir() {
             plan.add_directory(Some(src_path.to_path_buf()), dest_path);
@@ -501,10 +722,8 @@ pub fn preprocess_multiple(
                 })?)
             };
 
-            if options.parents
-                && let Some(parent) = dest_path.parent()
-            {
-                plan.add_directory(None, parent.to_path_buf());
+            if options.parents {
+                plan.add_parent_directories(destination, source);
             }
 
             process_entry(
@@ -524,6 +743,7 @@ pub fn preprocess_multiple(
     }
 
     plan.sort_files_descending();
+    plan.check_collisions()?;
     Ok(plan)
 }
 

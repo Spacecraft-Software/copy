@@ -1,0 +1,12 @@
+# GNU cp tests that copy fails on purpose. One name per line; run.sh reports
+# these as XFAIL and only fails on unexpected results. See docs/gnu-compat.md.
+acl.sh
+copy-i.sh
+existing-perm-dir.sh
+link-heap.sh
+link-preserve.sh
+perm.sh
+preserve-link.sh
+preserve-mode.sh
+same-file.sh
+symlink-slash.sh

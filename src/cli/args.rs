@@ -76,11 +76,13 @@ struct ConfigInvocation {
 )]
 pub struct CLIArgs {
     // Input/Output Options
-    #[arg(help = "Source file(s) or directory(ies)", required = true)]
-    pub sources: Vec<PathBuf>,
-
-    #[arg(help = "Destination file or directory", required = true)]
-    pub destination: PathBuf,
+    /// SOURCE... DEST, or just SOURCE... when -t/--target-directory is given
+    #[arg(
+        value_name = "PATHS",
+        help = "Source file(s) or directory(ies) followed by the destination (or only sources with -t)",
+        required = true
+    )]
+    pub paths: Vec<PathBuf>,
 
     #[arg(
         short = 't',
@@ -99,7 +101,7 @@ pub struct CLIArgs {
     pub exclude: Vec<String>,
 
     // Copy Behavior Options
-    #[arg(short, long, help = "Copy directories recursively")]
+    #[arg(short, short_alias = 'R', long, help = "Copy directories recursively")]
     pub recursive: bool,
 
     #[arg(
@@ -111,6 +113,26 @@ pub struct CLIArgs {
 
     #[arg(long = "resume", help = "resume interrupted transfers")]
     pub resume: bool,
+
+    #[arg(short = 'v', long, help = "explain what is being done")]
+    pub verbose: bool,
+
+    #[arg(short = 'a', long, help = "same as -r --no-dereference --preserve=all")]
+    pub archive: bool,
+
+    #[arg(
+        short = 'n',
+        long = "no-clobber",
+        help = "do not overwrite an existing file"
+    )]
+    pub no_clobber: bool,
+
+    #[arg(
+        short = 'u',
+        long,
+        help = "copy only when the SOURCE file is newer than the destination file or when the destination file is missing"
+    )]
+    pub update: bool,
 
     #[arg(
         short = 'f',
@@ -144,7 +166,8 @@ pub struct CLIArgs {
         value_name = "MODE",
         default_missing_value = "auto",
         num_args = 0..=1,
-        help = "make symbolic links instead of copying (auto, absolute, or relative)"
+        require_equals = true,
+        help = "make symbolic links instead of copying (-s=auto, -s=absolute, or -s=relative)"
     )]
     pub symbolic_link: Option<SymlinkMode>,
 
@@ -182,7 +205,9 @@ pub struct CLIArgs {
         long = "preserve",
         value_name = "ATTR_LIST",
         default_missing_value = "",
-        help = "preserve the specified attributes"
+        num_args = 0..=1,
+        require_equals = true,
+        help = "preserve the specified attributes (-p alone: mode,ownership,timestamps; --preserve=all, --preserve=mode,xattr,...)"
     )]
     pub preserve: Option<String>,
 
@@ -193,7 +218,8 @@ pub struct CLIArgs {
         value_name = "CONTROL",
         default_missing_value = "existing",
         num_args = 0..=1,
-        help = "make a backup of each existing destination file (none, numbered, existing, simple)"
+        require_equals = true,
+        help = "make a backup of each existing destination file (--backup=none|numbered|existing|simple)"
     )]
     pub backup: Option<BackupMode>,
 
@@ -202,7 +228,8 @@ pub struct CLIArgs {
         value_name = "WHEN",
         default_missing_value = "auto",
         num_args = 0..=1,
-        help = "control clone/CoW copies (auto, always, never)"
+        require_equals = true,
+        help = "control clone/CoW copies (--reflink=auto|always|never)"
     )]
     pub reflink: Option<ReflinkMode>,
 
@@ -222,6 +249,9 @@ pub struct CopyOptions {
     pub recursive: bool,
     pub parallel: usize,
     pub resume: bool,
+    pub verbose: bool,
+    pub update: bool,
+    pub no_clobber: bool,
     pub force: bool,
     pub interactive: bool,
     pub parents: bool,
@@ -244,6 +274,9 @@ impl CopyOptions {
             recursive: false,
             parallel: 4,
             resume: false,
+            verbose: false,
+            update: false,
+            no_clobber: false,
             force: false,
             interactive: false,
             parents: false,
@@ -266,6 +299,9 @@ impl CopyOptions {
             recursive: config.copy.recursive,
             parallel: config.copy.parallel,
             resume: config.copy.resume,
+            verbose: false,
+            update: false,
+            no_clobber: false,
             force: config.copy.force,
             interactive: config.copy.interactive,
             parents: config.copy.parents,
@@ -285,17 +321,50 @@ impl CopyOptions {
     }
 }
 
+impl From<&CLIArgs> for CopyOptions {
+    fn from(cli: &CLIArgs) -> Self {
+        Self {
+            recursive: cli.recursive,
+            parallel: cli.parallel,
+            resume: cli.resume,
+            verbose: cli.verbose,
+            update: cli.update,
+            no_clobber: cli.no_clobber,
+            force: cli.force,
+            interactive: cli.interactive,
+            parents: cli.parents,
+            preserve: match &cli.preserve {
+                None => PreserveAttr::none(),
+                Some(s) => {
+                    PreserveAttr::from_string(s).expect("unable to parse preserve attribute")
+                }
+            },
+            attributes_only: cli.attributes_only,
+            remove_destination: cli.remove_destination,
+            symbolic_link: cli.symbolic_link,
+            hard_link: cli.hard_link,
+            follow_symlink: FollowSymlink::NoDereference,
+            progress_bar: ProgressOptions::default(),
+            backup: cli.backup,
+            reflink: cli.reflink,
+            exclude_rules: None,
+            abort: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
 impl CLIArgs {
     /// Parse command-line arguments.
     ///
     /// Copy is the root action (`copy <src> <dst>`); `config` is the only
-    /// subcommand. Because the copy `sources` positional is a greedy variadic,
-    /// it would consume `config show` as two source paths, so we special-case a
-    /// leading `config` and route it through [`ConfigInvocation`] instead. The
-    /// `command` field is still declared on `CLIArgs` so `--help` lists `config`.
+    /// subcommand. Because the copy path positional is a greedy variadic, it
+    /// would consume `config show` as two paths, so a leading `config` is
+    /// routed through [`ConfigInvocation`] instead. The `command` field is
+    /// still declared on `CLIArgs` so `--help` lists `config`.
     pub fn parse() -> Self {
-        let argv: Vec<String> = std::env::args().collect();
-        if argv.get(1).map(String::as_str) == Some("config") {
+        // args_os: paths are not required to be valid UTF-8.
+        let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
+        if argv.get(1).is_some_and(|arg| arg == "config") {
             let ConfigInvocation { command } = <ConfigInvocation as clap::Parser>::parse_from(argv);
             return Self::with_config(command);
         }
@@ -306,13 +375,16 @@ impl CLIArgs {
     /// parsed `config` subcommand is carried in `command` for `validate` to run.
     fn with_config(command: Commands) -> Self {
         Self {
-            sources: Vec::new(),
-            destination: PathBuf::new(),
+            paths: Vec::new(),
             target_directory: None,
             exclude: Vec::new(),
             recursive: false,
             parallel: 4,
             resume: false,
+            verbose: false,
+            archive: false,
+            no_clobber: false,
+            update: false,
             force: false,
             interactive: false,
             parents: false,
@@ -366,24 +438,29 @@ impl CLIArgs {
             options.preserve = PreserveAttr::all();
         }
 
-        let (sources, destination) = if let Some(target) = self.target_directory {
-            let mut sources = self.sources;
-            sources.push(self.destination);
-            (sources, target)
-        } else {
-            (self.sources, self.destination)
+        let mut sources = self.paths;
+        let destination = match self.target_directory {
+            Some(target) => target,
+            None => {
+                if sources.len() < 2 {
+                    return Err(CliError::Validation(
+                        "missing destination operand (or use -t/--target-directory)".to_string(),
+                    ));
+                }
+                sources.pop().unwrap()
+            }
         };
 
         Ok((sources, destination, options))
     }
 }
 
-fn load_config_if_needed(cli: &CLIArgs) -> crate::error::ConfigResult<Option<Config>> {
-    if cli.no_config {
+fn load_config_if_needed(copy_args: &CLIArgs) -> crate::error::ConfigResult<Option<Config>> {
+    if copy_args.no_config {
         return Ok(None);
     }
 
-    if let Some(custom_path) = &cli.config {
+    if let Some(custom_path) = &copy_args.config {
         return Ok(Some(load_config_file(custom_path)?));
     }
 
@@ -403,6 +480,19 @@ fn apply_cli_overrides(options: &mut CopyOptions, copy_args: &CLIArgs) -> Result
     }
     if copy_args.resume {
         options.resume = true;
+    }
+    if copy_args.verbose {
+        options.verbose = true;
+    }
+    if copy_args.update {
+        options.update = true;
+    }
+    if copy_args.no_clobber {
+        options.no_clobber = true;
+    }
+    if copy_args.archive {
+        options.recursive = true;
+        options.preserve = PreserveAttr::all();
     }
     if copy_args.parents {
         options.parents = true;
@@ -435,6 +525,14 @@ fn apply_cli_overrides(options: &mut CopyOptions, copy_args: &CLIArgs) -> Result
     options.parallel = copy_args.parallel;
 
     options.follow_symlink = copy_args.follow_symlink_mode()?;
+    let explicit_deref =
+        copy_args.no_dereference || copy_args.dereference || copy_args.dereference_command_line;
+    if copy_args.archive && !copy_args.dereference && !copy_args.dereference_command_line {
+        options.follow_symlink = FollowSymlink::NoDereference;
+    } else if copy_args.hard_link && !explicit_deref {
+        // GNU cp: -l without -P/-H/-L links the symlink targets (DEREF_ALWAYS).
+        options.follow_symlink = FollowSymlink::Dereference;
+    }
 
     Ok(())
 }
@@ -456,6 +554,10 @@ fn build_all_exclude_patterns(
 }
 
 fn validate_conflicts(options: &CopyOptions) -> Result<(), String> {
+    if options.no_clobber && options.backup.is_some_and(|b| b != BackupMode::None) {
+        return Err("--backup and --no-clobber cannot be used together".to_string());
+    }
+
     if options.reflink.is_some() {
         if options.hard_link {
             return Err("--reflink and --link cannot be used together".to_string());
@@ -524,12 +626,15 @@ mod tests {
     #[test]
     fn test_validate_symlink_and_hardlink_conflict() {
         let args = CLIArgs {
-            sources: vec![PathBuf::from("source.txt")],
-            destination: PathBuf::from("dest.txt"),
+            paths: vec![PathBuf::from("source.txt"), PathBuf::from("dest.txt")],
             target_directory: None,
             recursive: false,
             parallel: 4,
             resume: false,
+            verbose: false,
+            archive: false,
+            no_clobber: false,
+            update: false,
             force: false,
             interactive: false,
             parents: false,
@@ -557,12 +662,15 @@ mod tests {
     #[test]
     fn test_validate_symlink_and_resume_conflict() {
         let args = CLIArgs {
-            sources: vec![PathBuf::from("source.txt")],
-            destination: PathBuf::from("dest.txt"),
+            paths: vec![PathBuf::from("source.txt"), PathBuf::from("dest.txt")],
             target_directory: None,
             recursive: false,
             parallel: 4,
             resume: true,
+            verbose: false,
+            archive: false,
+            no_clobber: false,
+            update: false,
             force: false,
             interactive: false,
             parents: false,
@@ -590,12 +698,15 @@ mod tests {
     #[test]
     fn test_validate_hardlink_and_resume_conflict() {
         let args = CLIArgs {
-            sources: vec![PathBuf::from("source.txt")],
-            destination: PathBuf::from("dest.txt"),
+            paths: vec![PathBuf::from("source.txt"), PathBuf::from("dest.txt")],
             target_directory: None,
             recursive: false,
             parallel: 4,
             resume: true,
+            verbose: false,
+            archive: false,
+            no_clobber: false,
+            update: false,
             force: false,
             interactive: false,
             parents: false,
@@ -623,12 +734,15 @@ mod tests {
     #[test]
     fn test_validate_success() {
         let args = CLIArgs {
-            sources: vec![PathBuf::from("source.txt")],
-            destination: PathBuf::from("dest.txt"),
+            paths: vec![PathBuf::from("source.txt"), PathBuf::from("dest.txt")],
             target_directory: None,
             recursive: false,
             parallel: 4,
             resume: false,
+            verbose: false,
+            archive: false,
+            no_clobber: false,
+            update: false,
             force: false,
             interactive: false,
             parents: false,

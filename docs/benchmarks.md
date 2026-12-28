@@ -1,5 +1,22 @@
 # Copy Performance Benchmarks
 
+## Warm cache (tmpfs)
+
+These figures are upstream `cpx` measurements. `copy` uses the same copy engine.
+
+Measured with [hyperfine](https://github.com/sharkdp/hyperfine) (`-N`, 1 warmup, 5 runs,
+destination removed before each run) on a 24-core Linux machine, source and
+destination on tmpfs, warm cache. Times are the mean.
+
+| Tree | files | size | cp -r | copy -j4 | copy -j16 |
+|------|-------|------|-------|---------|----------|
+| rust-lang/rust (depth 1) | 63,115 | 465 MB | 415 ms | 227 ms | **141 ms** |
+| torvalds/linux (depth 1) | 95,966 | 2.1 GB | 962 ms | 430 ms | **240 ms** |
+| synthetic, 200k files of 0-4 KiB | 200,000 | 400 MB | 942 ms | 520 ms | **262 ms** |
+
+---
+
+## Cold cache (SSD)
 
 ## Methodology
 
