@@ -5,8 +5,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # AGENTS.md — copy
 
-Authoritative agent context (Standard §5.7). `CLAUDE.md` imports this file and
-adds only Claude-Code-only notes.
+The only agent context file in this repository (Standard §5.7). Never add a
+`CLAUDE.md`: it would stop Claude Code from reading this file.
 
 ## Project Identity
 
@@ -97,3 +97,22 @@ This project is moving toward the Spacecraft Software CLI Standard but still has
 legacy `cp`-compatible behavior. The `spacecraft-cli-standard` and
 `spacecraft-agentic-cli` skills are authoritative for new CLI surface design;
 this file records project-specific invariants and current exceptions only.
+
+## Claude Code
+
+Only Claude Code acts on this section.
+
+### Skills to load
+
+- `spacecraft-steelbore-standard` — licensing, posture, REUSE, time and unit policy.
+- `microsoft-rust-guidelines` — required before writing or modifying any Rust.
+- `spacecraft-cli-standard` — structural CLI Standard rules for CLI-surface work.
+- `spacecraft-agentic-cli` — agent-facing UX and context-file guidance.
+- `spacecraft-cli-preference` — preferred command-line tools (`rg`, `fd`, `bat`, `jaq`).
+- `spacecraft-cli-shell` — shell syntax and portability checks.
+- `spacecraft-missing-pkg` — when a needed tool is missing; prefer ephemeral Nix or Guix runners.
+
+### MCP servers expected
+
+None. Do not assume `copy mcp`, `copy schema`, or `copy describe` exists unless
+implementing CLI Standard work explicitly.
