@@ -198,7 +198,9 @@ fn copy_sparse(
                 Some(&mut pos_out),
                 want,
             ) {
-                Ok(0) => break,
+                // The source ran out inside a data extent (it changed under
+                // us): recopy the whole file rather than leave a hole.
+                Ok(0) => return Ok(false),
                 Ok(copied) => {
                     if let Some(pb) = overall_pb {
                         pb.inc(copied as u64);
