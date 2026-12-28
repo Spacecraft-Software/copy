@@ -145,6 +145,9 @@ copy -r -p=all photos/ /backup/photos/
 **See [examples.md](docs/examples.md) for detailed workflows and real-world scenarios.**
 
 ## Key Options
+
+`-p`, `-s`, `-b` and `--reflink` take their optional value only with `=`, as in `-p=all`.
+
 ```
 copy [OPTIONS] <SOURCE>... <DESTINATION>
 copy [OPTIONS] -t <DIRECTORY> <SOURCE>...
