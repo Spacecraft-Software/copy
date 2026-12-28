@@ -44,9 +44,9 @@ green before handing work back.
 - `preprocess.rs` decides whether each item becomes a file, symlink, hardlink, resume skip, or directory task. Do not duplicate that routing in execution.
 - Directory creation is sequential. Non-interactive file copies use a Rayon thread pool sized by `options.parallel`; `--interactive` is sequential.
 - `copy_core()` tries hardlink preservation, reflink, Linux `copy_file_range`, then buffered fallback.
-- Worker failures request cooperative cancellation for remaining parallel work. User SIGINT/SIGTERM uses the separate `options.abort` flag and maps to exit code 130 in `main.rs`.
+- A failed file does not stop the others; failures are reported together, as GNU `cp` does. User SIGINT/SIGTERM sets `options.abort` and maps to exit code 130 in `main.rs`.
 - `README.md` and `README_CRATES.md` must stay in sync for user-facing behavior, install instructions, licensing, and release references.
-- `move` (`src/bin/move.rs`, `src/core/move_op.rs`, `src/cli/move_args.rs`) is a thin second binary over the same library. It tries `std::fs::rename` first and only falls back to `copy()` + source removal on `EXDEV` (cross-device) or when `--exclude` must leave part of a directory behind. Because `copy()` always nests a directory under its destination, the directory fallback stages the copy in a temp dir on the destination filesystem and renames it into place. Never delete the source unless the copy succeeded.
+- `move` (`src/bin/move.rs`, `src/core/move_op.rs`, `src/cli/move_args.rs`) is a thin second binary over the same library. It tries `std::fs::rename` first and falls back to `copy()` + source removal on `EXDEV` (cross-device) or when `--exclude` must leave part of a directory behind. The fallback stages the copy on the destination filesystem, verifies it, and renames it into place; never remove an existing target beforehand, and never delete the source unless the copy succeeded. `tests/data_loss.rs` holds every case that once destroyed data.
 
 ## Forbidden Patterns
 

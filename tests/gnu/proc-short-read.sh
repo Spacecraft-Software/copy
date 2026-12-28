@@ -30,7 +30,8 @@ cmp proc.cp proc.cat || fail=1
 # Also a small procfs file with a fixed st_size of 0.
 if test -r /proc/version; then
   copy /proc/version version || fail=1
-  cmp version /proc/version || fail=1
+  # Through a pipe: with stdout on /dev/null, GNU cmp compares st_size first.
+  cat /proc/version | cmp version - || fail=1
 fi
 
 exit $fail

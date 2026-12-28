@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.1-copy - unreleased
+
+The `copy` fork, merged with upstream `cpx` 0.2.1.
+
+- `-p`, `-s`, `-b` and `--reflink` take their optional value only with `=`,
+  as in `-p=all`.
+- Fixed data loss that upstream 0.2.1 still has: `copy link target` turned the
+  target into a link to itself, and `copy link link` deleted the link.
+- A failed backup or destination removal now stops that file's copy.
+- `move` refuses to move a file onto itself (also through a symlink or hard
+  link), over its own backup source, into itself or over a directory that
+  contains it, and onto a file it has just moved.
+- `move` across filesystems no longer replaces a non-empty directory, no longer
+  removes sources holding sockets or device nodes, and leaves an existing
+  target in place until the new copy is complete.
+
 ## 0.2.1 - 2026-09-23
 
 - Build fix for 32-bit glibc targets (armv7-unknown-linux-gnueabihf): the

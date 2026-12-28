@@ -132,9 +132,10 @@ fn execute_copy(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
 
     if !plan.symlinks.is_empty() {
         for symlink_task in &plan.symlinks {
-            create_symlink(symlink_task, options).map_err(|_e| CopyError::SymlinkFailed {
+            create_symlink(symlink_task, options).map_err(|e| CopyError::CopyFailed {
                 source: symlink_task.source.clone(),
                 destination: symlink_task.destination.clone(),
+                reason: e.to_string(),
             })?;
             if options.verbose {
                 log_verbose(None, &symlink_task.source, &symlink_task.destination);

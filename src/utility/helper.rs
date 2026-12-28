@@ -116,9 +116,13 @@ fn is_inode_of(path: &Path, target: &Path) -> bool {
 }
 
 pub fn create_symlink(task: &SymlinkTask, options: &CopyOptions) -> io::Result<()> {
-    // `copy -s foo foo` would replace foo with a link to itself; an existing
-    // symlink to foo at the destination is fine to replace.
-    if task.kind != SymlinkKind::PreserveExact && is_inode_of(&task.destination, &task.source) {
+    // The destination is removed before the link is made, so it must be neither
+    // the source's own directory entry nor the file the source resolves to
+    // (`copy link target` would turn the target into a link to itself). A
+    // different symlink to the same file is fine to replace.
+    if same_dir_entry(&task.source, &task.destination)
+        || is_inode_of(&task.destination, &task.source)
+    {
         return Err(io::Error::other(format!(
             "'{}' and '{}' are the same file",
             task.source.display(),

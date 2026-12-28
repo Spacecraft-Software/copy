@@ -9,6 +9,8 @@
 
 set -eu
 fail=0
+# The expected listing is in C collation order.
+export LC_ALL=C
 
 command -v copy >/dev/null 2>&1 || exit 77
 
