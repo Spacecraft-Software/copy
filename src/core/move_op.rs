@@ -12,7 +12,8 @@ use crate::cli::move_args::MoveOptions;
 use crate::core::copy::copy;
 use crate::error::{CopyError, CopyResult};
 use crate::utility::backup::{create_backup, generate_backup_path};
-use crate::utility::helper::prompt_overwrite;
+use crate::utility::helper::{prompt_overwrite, same_file};
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,14 +27,11 @@ pub fn move_path(source: &Path, destination: &Path, options: &MoveOptions) -> Co
         .map_err(|_| CopyError::InvalidSource(source.to_path_buf()))?;
 
     let target = resolve_target(source, destination);
+    let is_dir = source_metadata.is_dir();
 
-    if target == source {
-        return Err(CopyError::CopyFailed {
-            source: source.to_path_buf(),
-            destination: target,
-            reason: "'source' and 'destination' are the same path".to_string(),
-        });
-    }
+    // Checked before the overwrite policy: nothing may touch the target while
+    // it might be, or contain, the source.
+    refuse_overlap(source, &target, is_dir)?;
 
     // Overwrite policy is decided before any rename, since rename overwrites
     // silently. Precedence: no-clobber, then update, then interactive.
@@ -52,11 +50,17 @@ pub fn move_path(source: &Path, destination: &Path, options: &MoveOptions) -> Co
             && mode != BackupMode::None
         {
             let backup_path = generate_backup_path(&target, mode)?;
+            // `move --backup=simple d~ d` would rename `d` over the source.
+            if same_file(source, &backup_path) {
+                return Err(refusal(
+                    source,
+                    &target,
+                    "backing up the destination would destroy the source",
+                ));
+            }
             create_backup(&target, &backup_path)?;
         }
     }
-
-    let is_dir = source_metadata.is_dir();
 
     // Excludes can't be honored by an atomic rename of a whole directory, so a
     // directory move with excludes always takes the copy fallback.
@@ -95,11 +99,26 @@ pub fn move_multiple(
     }
 
     let mut failures = 0usize;
+    let mut moved_names = HashSet::new();
     for source in &sources {
         if options.abort.load(Ordering::Relaxed) {
             return Err(aborted());
         }
-        if let Err(error) = move_path(source, &destination, options) {
+        // `move x/f y/f dir` must not overwrite the file it has just moved.
+        let result = match source.file_name() {
+            Some(name) if moved_names.contains(name) => Err(refusal(
+                source,
+                &destination.join(name),
+                "will not overwrite a file that was just moved there",
+            )),
+            _ => move_path(source, &destination, options),
+        };
+        if result.is_ok()
+            && let Some(name) = source.file_name()
+        {
+            moved_names.insert(name.to_os_string());
+        }
+        if let Err(error) = result {
             eprintln!("Failed to move '{}': {}", source.display(), error);
             failures += 1;
         }
@@ -113,34 +132,35 @@ pub fn move_multiple(
     Ok(())
 }
 
-/// Cross-device / exclude fallback: copy the source to the target, then remove
-/// the source. The source is left untouched if the copy fails or is interrupted.
+/// Cross-device / exclude fallback: copy the source into a staging directory on
+/// the destination filesystem, rename the result into place, then remove the
+/// source. Until that rename an existing target is untouched, and the rename
+/// follows `rename(2)`: a non-empty directory is never replaced. The source is
+/// left untouched if the copy fails or is interrupted.
 fn move_via_copy(
     source: &Path,
     target: &Path,
     is_dir: bool,
     options: &MoveOptions,
 ) -> CopyResult<()> {
-    // The overwrite policy has already been applied, so clear any existing
-    // target first to reproduce the source exactly at `target`.
-    if target_exists(target) {
-        remove_path(target)?;
-    }
+    // The copy engine skips sockets and device nodes, so removing the source
+    // afterwards would lose them.
+    refuse_special_files(source)?;
 
-    if is_dir {
-        // `copy` always nests a directory under its destination (dest/name),
-        // so it can't rename. Stage the copy on the destination filesystem,
-        // then cheap-rename the nested result into the final target.
-        stage_and_place_dir(source, target, options)?;
-    } else {
-        // A file copies directly to the target path.
-        copy(source, target, &options.to_copy_options())?;
-    }
+    let dest_parent = target
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let staging = unique_staging_dir(dest_parent);
+    std::fs::create_dir(&staging).map_err(CopyError::Io)?;
 
-    // A user interrupt during the copy must not delete the source.
-    if options.abort.load(Ordering::Relaxed) {
-        return Err(aborted());
+    let placed = place_via_staging(source, target, &staging, options);
+    // On success the staging directory is empty. On failure it holds only
+    // copies, so a failed cleanup loses nothing and must not hide the cause.
+    if let Err(error) = std::fs::remove_dir_all(&staging) {
+        eprintln!("Could not remove '{}': {}", staging.display(), error);
     }
+    placed?;
 
     if is_dir {
         if options.exclude_rules.is_some() {
@@ -158,32 +178,126 @@ fn move_via_copy(
     Ok(())
 }
 
-/// Copy a directory across filesystems and place it at `target` under its final
-/// name. The copy lands in a staging directory on the destination filesystem so
-/// the concluding rename to `target` is cheap and atomic; staging is always
-/// cleaned up, even on failure.
-fn stage_and_place_dir(source: &Path, target: &Path, options: &MoveOptions) -> CopyResult<()> {
-    let dest_parent = target.parent().unwrap_or_else(|| Path::new("."));
-    let staging = unique_staging_dir(dest_parent);
-    std::fs::create_dir(&staging).map_err(CopyError::Io)?;
-
-    let result = place_via_staging(source, target, &staging, options);
-
-    let _ = std::fs::remove_dir_all(&staging);
-    result
-}
-
+/// Copy `source` into `staging` and rename the result to `target`.
 fn place_via_staging(
     source: &Path,
     target: &Path,
     staging: &Path,
     options: &MoveOptions,
 ) -> CopyResult<()> {
+    // `copy` nests the source under an existing directory (staging/name).
     copy(source, staging, &options.to_copy_options())?;
     let name = source
         .file_name()
         .ok_or_else(|| CopyError::InvalidSource(source.to_path_buf()))?;
-    std::fs::rename(staging.join(name), target).map_err(CopyError::Io)
+    let staged = staging.join(name);
+
+    // A user interrupt during the copy must not delete the source.
+    if options.abort.load(Ordering::Relaxed) {
+        return Err(aborted());
+    }
+    // With excludes, only entries that reached the target are removed later.
+    // Without them the whole source goes, so prove that all of it arrived.
+    if options.exclude_rules.is_none() {
+        verify_copied(source, &staged)?;
+    }
+
+    std::fs::rename(&staged, target).map_err(|error| refusal(source, target, &error.to_string()))
+}
+
+/// Fail unless every entry under `source` has a counterpart under `copied` of
+/// the same type, and every regular file the same length.
+fn verify_copied(source: &Path, copied: &Path) -> CopyResult<()> {
+    let expected = std::fs::symlink_metadata(source).map_err(CopyError::Io)?;
+    let matches = std::fs::symlink_metadata(copied).is_ok_and(|found| {
+        found.file_type() == expected.file_type()
+            && (!expected.is_file() || found.len() == expected.len())
+    });
+    if !matches {
+        return Err(refusal(
+            source,
+            copied,
+            "the copy is incomplete; source kept",
+        ));
+    }
+    if expected.is_dir() {
+        for entry in std::fs::read_dir(source).map_err(CopyError::Io)? {
+            let entry = entry.map_err(CopyError::Io)?;
+            verify_copied(&entry.path(), &copied.join(entry.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Fail if `path` is, or contains, something other than a file, directory,
+/// symlink or FIFO.
+fn refuse_special_files(path: &Path) -> CopyResult<()> {
+    use std::os::unix::fs::FileTypeExt;
+
+    let file_type = std::fs::symlink_metadata(path)
+        .map_err(CopyError::Io)?
+        .file_type();
+    if file_type.is_socket() || file_type.is_char_device() || file_type.is_block_device() {
+        return Err(CopyError::CopyFailed {
+            source: path.to_path_buf(),
+            destination: PathBuf::new(),
+            reason: "sockets and device nodes cannot be moved across filesystems".to_string(),
+        });
+    }
+    if file_type.is_dir() {
+        for entry in std::fs::read_dir(path).map_err(CopyError::Io)? {
+            refuse_special_files(&entry.map_err(CopyError::Io)?.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a move whose target is the source (also through a symlink or hard
+/// link), lies inside it, or contains it.
+fn refuse_overlap(source: &Path, target: &Path, is_dir: bool) -> CopyResult<()> {
+    if source == target || same_file(source, target) {
+        return Err(refusal(
+            source,
+            target,
+            "source and destination are the same file",
+        ));
+    }
+    if let (Some(from), Some(to)) = (entry_path(source), entry_path(target)) {
+        if is_dir && to.starts_with(&from) {
+            return Err(refusal(
+                source,
+                target,
+                "cannot move a directory into itself",
+            ));
+        }
+        if from.starts_with(&to) {
+            return Err(refusal(
+                source,
+                target,
+                "the destination contains the source",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The path of a directory entry with its parent resolved, so that the entry
+/// itself may be a symlink or not exist yet.
+fn entry_path(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    Some(parent.canonicalize().ok()?.join(name))
+}
+
+fn refusal(source: &Path, destination: &Path, reason: &str) -> CopyError {
+    CopyError::CopyFailed {
+        source: source.to_path_buf(),
+        destination: destination.to_path_buf(),
+        reason: reason.to_string(),
+    }
 }
 
 fn unique_staging_dir(parent: &Path) -> PathBuf {
@@ -222,15 +336,6 @@ fn source_is_newer(source: &Path, target: &Path) -> CopyResult<bool> {
 
 fn is_cross_device(error: &io::Error) -> bool {
     error.raw_os_error() == Some(libc::EXDEV)
-}
-
-fn remove_path(path: &Path) -> CopyResult<()> {
-    let metadata = std::fs::symlink_metadata(path).map_err(CopyError::Io)?;
-    if metadata.is_dir() {
-        std::fs::remove_dir_all(path).map_err(CopyError::Io)
-    } else {
-        std::fs::remove_file(path).map_err(CopyError::Io)
-    }
 }
 
 /// After an exclude-aware directory copy, delete the source entries that reached

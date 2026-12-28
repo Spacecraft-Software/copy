@@ -5,6 +5,9 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # AGENTS.md — copy
 
+The only agent context file in this repository (Standard §5.7). Never add a
+`CLAUDE.md`: it would stop Claude Code from reading this file.
+
 ## Project Identity
 
 `copy` is a Linux-first Rust 2024 CLI that replaces `cp` with parallel copying,
@@ -41,24 +44,27 @@ green before handing work back.
 - `preprocess.rs` decides whether each item becomes a file, symlink, hardlink, resume skip, or directory task. Do not duplicate that routing in execution.
 - Directory creation is sequential. Non-interactive file copies use a Rayon thread pool sized by `options.parallel`; `--interactive` is sequential.
 - `copy_core()` tries hardlink preservation, reflink, Linux `copy_file_range`, then buffered fallback.
-- Worker failures request cooperative cancellation for remaining parallel work. User SIGINT/SIGTERM uses the separate `options.abort` flag and maps to exit code 130 in `main.rs`.
+- A failed file does not stop the others; failures are reported together, as GNU `cp` does. User SIGINT/SIGTERM sets `options.abort` and maps to exit code 130 in `main.rs`.
 - `README.md` and `README_CRATES.md` must stay in sync for user-facing behavior, install instructions, licensing, and release references.
-- `move` (`src/bin/move.rs`, `src/core/move_op.rs`, `src/cli/move_args.rs`) is a thin second binary over the same library. It tries `std::fs::rename` first and only falls back to `copy()` + source removal on `EXDEV` (cross-device) or when `--exclude` must leave part of a directory behind. Because `copy()` always nests a directory under its destination, the directory fallback stages the copy in a temp dir on the destination filesystem and renames it into place. Never delete the source unless the copy succeeded.
+- `move` (`src/bin/move.rs`, `src/core/move_op.rs`, `src/cli/move_args.rs`) is a thin second binary over the same library. It tries `std::fs::rename` first and falls back to `copy()` + source removal on `EXDEV` (cross-device) or when `--exclude` must leave part of a directory behind. The fallback stages the copy on the destination filesystem, verifies it, and renames it into place; never remove an existing target beforehand, and never delete the source unless the copy succeeded. `tests/data_loss.rs` holds every case that once destroyed data.
 
 ## Forbidden Patterns
 
 - Do not ignore filesystem errors in production copy paths. Backup creation, destination removal, xattr preservation, and destination creation failures must propagate.
-- Do not print progress, logs, or diagnostics to stdout when stdout is data. Current code is not fully SFRS-compliant yet; do not make this worse.
+- Do not print progress, logs, or diagnostics to stdout when stdout is data. Current code is not fully CLI-Standard-compliant yet; do not make this worse.
 - Do not add `unwrap()` or `expect()` in production paths for user input, filesystem state, config parsing, or CLI parsing.
 - Do not make `selinux-support` a default feature; it requires system headers.
 - Do not rename `tests/intergration.rs`; the misspelling is part of existing command/docs references.
 - Do not remove upstream MIT attribution or `LICENSES/MIT.txt`.
-- Do not touch unrelated dirty worktree files. In particular, inspect existing changes before editing `CLAUDE.md` or other root docs.
+- Do not touch unrelated dirty worktree files. In particular, inspect existing changes before editing `AGENTS.md` or other root docs.
 
 ## Environment Expectations
 
 - Rust stable with edition 2024 support; README documents Rust 1.85 or later.
 - `cargo`, `rustc`, `clippy`, and `rustfmt` are expected.
+- Use `rg` for search and `fd` for file discovery (per `spacecraft-cli-preference`).
+- `cargo test` is the baseline; `cargo nextest` is not required by this repo.
+- Avoid broad auto-formatting outside Rustfmt-managed Rust files unless the task explicitly calls for it.
 - Nix may be available for ephemeral tooling such as `reuse`; prefer `nix-shell -p reuse --run "reuse lint"` over permanent installs.
 - Default builds need no SELinux system library. All-features builds require libselinux development headers.
 - GNU compatibility scripts in `tests/gnu/*.sh` are standalone and require a built `copy` binary on `PATH`; they are not part of `cargo test`.
@@ -91,3 +97,22 @@ This project is moving toward the Spacecraft Software CLI Standard but still has
 legacy `cp`-compatible behavior. The `spacecraft-cli-standard` and
 `spacecraft-agentic-cli` skills are authoritative for new CLI surface design;
 this file records project-specific invariants and current exceptions only.
+
+## Claude Code
+
+Only Claude Code acts on this section.
+
+### Skills to load
+
+- `spacecraft-steelbore-standard` — licensing, posture, REUSE, time and unit policy.
+- `microsoft-rust-guidelines` — required before writing or modifying any Rust.
+- `spacecraft-cli-standard` — structural CLI Standard rules for CLI-surface work.
+- `spacecraft-agentic-cli` — agent-facing UX and context-file guidance.
+- `spacecraft-cli-preference` — preferred command-line tools (`rg`, `fd`, `bat`, `jaq`).
+- `spacecraft-cli-shell` — shell syntax and portability checks.
+- `spacecraft-missing-pkg` — when a needed tool is missing; prefer ephemeral Nix or Guix runners.
+
+### MCP servers expected
+
+None. Do not assume `copy mcp`, `copy schema`, or `copy describe` exists unless
+implementing CLI Standard work explicitly.

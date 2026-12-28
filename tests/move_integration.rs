@@ -249,3 +249,22 @@ fn missing_source_fails() {
         .assert()
         .failure();
 }
+
+#[test]
+fn target_directory_flag_accepts_a_single_source() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let one = temp.child("one.txt");
+    let dest_dir = temp.child("dest");
+    one.write_str("1").unwrap();
+    dest_dir.create_dir_all().unwrap();
+
+    move_cmd()
+        .arg("-t")
+        .arg(dest_dir.path())
+        .arg(one.path())
+        .assert()
+        .success();
+
+    dest_dir.child("one.txt").assert("1");
+    one.assert(predicate::path::missing());
+}

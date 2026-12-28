@@ -8,6 +8,24 @@ use std::process::Command;
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 
+/// Where `copy config init` writes under a given HOME (dirs::config_dir()).
+fn user_config_dir(home: &std::path::Path) -> std::path::PathBuf {
+    if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/copy")
+    } else {
+        home.join(".config/copy")
+    }
+}
+
+/// Command for the copy binary, isolated from the developer's own config files
+/// (a user config with `recursive = true` used to leak into these tests, #14).
+fn copy() -> Command {
+    let mut cmd = Command::new(cargo::cargo_bin!("copy"));
+    cmd.env("HOME", "/nonexistent")
+        .env("XDG_CONFIG_HOME", "/nonexistent");
+    cmd
+}
+
 #[test]
 fn test_copy_single_file() {
     let temp = assert_fs::TempDir::new().unwrap();
@@ -16,7 +34,7 @@ fn test_copy_single_file() {
 
     source.write_str("Hello, World!").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg(source.path())
         .arg(dest.path())
         .assert()
@@ -34,7 +52,7 @@ fn test_copy_single_file_to_directory() {
     source.write_str("Test content").unwrap();
     dest_dir.create_dir_all().unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg(source.path())
         .arg(dest_dir.path())
         .assert()
@@ -54,7 +72,7 @@ fn test_copy_multiple_files_traditional() {
     file2.write_str("Content 2").unwrap();
     dest_dir.create_dir_all().unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg(file1.path())
         .arg(file2.path())
         .arg(dest_dir.path())
@@ -76,7 +94,7 @@ fn test_copy_with_target_directory_flag() {
     file2.write_str("Content 2").unwrap();
     dest_dir.create_dir_all().unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-t")
         .arg(dest_dir.path())
         .arg(file1.path())
@@ -89,6 +107,95 @@ fn test_copy_with_target_directory_flag() {
 }
 
 #[test]
+fn test_target_directory_with_single_source() {
+    // Regression test for #16: `-t DIR single_file` used to fail with
+    // "the following required arguments were not provided: <SOURCES>..."
+    let temp = assert_fs::TempDir::new().unwrap();
+    let file = temp.child("file.txt");
+    let dest_dir = temp.child("dest");
+
+    file.write_str("Content").unwrap();
+    dest_dir.create_dir_all().unwrap();
+
+    copy()
+        .arg("--target-directory")
+        .arg(dest_dir.path())
+        .arg(file.path())
+        .assert()
+        .success();
+
+    dest_dir.child("file.txt").assert("Content");
+}
+
+#[test]
+fn test_verbose_prints_each_copied_file() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let source_dir = temp.child("src");
+    let dest_dir = temp.child("dest");
+    source_dir.create_dir_all().unwrap();
+    source_dir.child("a.txt").write_str("a").unwrap();
+    source_dir.child("b.txt").write_str("b").unwrap();
+
+    copy()
+        .arg("-rv")
+        .arg(source_dir.path())
+        .arg(dest_dir.path())
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(format!(
+            "'{}' -> '{}'",
+            source_dir.child("a.txt").path().display(),
+            dest_dir.child("src/a.txt").path().display()
+        )))
+        .stdout(predicate::str::contains("b.txt"));
+}
+
+#[test]
+fn test_update_skips_newer_destination() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let source = temp.child("source.txt");
+    let dest = temp.child("dest.txt");
+    source.write_str("new").unwrap();
+    dest.write_str("old").unwrap();
+
+    // destination is newer than the source -> left alone
+    let old = filetime::FileTime::from_unix_time(1_000_000_000, 0);
+    filetime::set_file_mtime(source.path(), old).unwrap();
+    copy()
+        .arg("-u")
+        .arg(source.path())
+        .arg(dest.path())
+        .assert()
+        .success();
+    dest.assert("old");
+
+    // source is newer than the destination -> copied
+    filetime::set_file_mtime(dest.path(), old).unwrap();
+    filetime::set_file_mtime(
+        source.path(),
+        filetime::FileTime::from_unix_time(1_500_000_000, 0),
+    )
+    .unwrap();
+    copy()
+        .arg("-u")
+        .arg(source.path())
+        .arg(dest.path())
+        .assert()
+        .success();
+    dest.assert("new");
+
+    // missing destination -> copied
+    let dest2 = temp.child("dest2.txt");
+    copy()
+        .arg("-u")
+        .arg(source.path())
+        .arg(dest2.path())
+        .assert()
+        .success();
+    dest2.assert("new");
+}
+
+#[test]
 fn test_copy_directory_without_recursive_flag() {
     let temp = assert_fs::TempDir::new().unwrap();
     let source_dir = temp.child("source");
@@ -97,7 +204,7 @@ fn test_copy_directory_without_recursive_flag() {
     source_dir.create_dir_all().unwrap();
     source_dir.child("file.txt").write_str("content").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg(source_dir.path())
         .arg(dest_dir.path())
         .assert()
@@ -120,7 +227,7 @@ fn test_copy_directory_recursive() {
     subdir.create_dir_all().unwrap();
     subdir.child("file3.txt").write_str("content3").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-r")
         .arg(source_dir.path())
         .arg(dest_dir.path())
@@ -147,7 +254,7 @@ fn test_copy_with_resume_flag() {
 
     dest.write_str("Same content").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("--resume")
         .arg(source.path())
         .arg(dest_dir.path())
@@ -176,7 +283,7 @@ fn test_copy_with_force_flag() {
         fs::set_permissions(dest.path(), perms).unwrap();
     }
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-f")
         .arg(source.path())
         .arg(dest.path())
@@ -199,7 +306,7 @@ fn test_copy_with_parallel() {
         files.push(file);
     }
 
-    let mut cmd = Command::new(cargo::cargo_bin!("copy"));
+    let mut cmd = copy();
     cmd.arg("-j").arg("2").arg("-t").arg(dest_dir.path());
 
     for file in &files {
@@ -220,7 +327,7 @@ fn test_invalid_source() {
     let temp = assert_fs::TempDir::new().unwrap();
     let dest = temp.child("dest.txt");
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("/nonexistent/file.txt")
         .arg(dest.path())
         .assert()
@@ -233,11 +340,11 @@ fn test_missing_destination() {
     let source = temp.child("source.txt");
     source.write_str("content").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg(source.path())
         .assert()
         .failure()
-        .stderr(predicate::str::contains("required"));
+        .stderr(predicate::str::contains("missing destination"));
 }
 
 #[test]
@@ -246,7 +353,7 @@ fn test_target_directory_must_exist() {
     let source = temp.child("source.txt");
     source.write_str("content").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-t")
         .arg("/nonexistent/directory")
         .arg(source.path())
@@ -263,7 +370,7 @@ fn test_copy_preserves_content_integrity() {
     let binary_data: Vec<u8> = (0..=255).cycle().take(10240).collect();
     fs::write(source.path(), &binary_data).unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg(source.path())
         .arg(dest.path())
         .assert()
@@ -282,7 +389,7 @@ fn test_copy_large_file() {
     let large_content = "x".repeat(5 * 1024 * 1024);
     fs::write(source.path(), &large_content).unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg(source.path())
         .arg(dest.path())
         .assert()
@@ -302,12 +409,11 @@ fn test_symlink_mode_auto_relative() {
     source.write_str("content").unwrap();
     dest_dir.create_dir_all().unwrap();
 
-    let original_dir = std::env::current_dir().unwrap();
-    std::env::set_current_dir(temp.path()).unwrap();
-
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("-s")
-        .arg("auto")
+    // Use the command's cwd rather than set_current_dir, which races with
+    // the other tests running in parallel threads.
+    copy()
+        .current_dir(temp.path())
+        .arg("-s=auto")
         .arg("source.txt")
         .arg("dest")
         .assert()
@@ -318,8 +424,6 @@ fn test_symlink_mode_auto_relative() {
 
     let target = fs::read_link(symlink_path.path()).unwrap();
     assert!(!target.is_absolute());
-
-    std::env::set_current_dir(original_dir).unwrap();
 }
 
 #[test]
@@ -332,9 +436,8 @@ fn test_symlink_mode_absolute() {
     source.write_str("content").unwrap();
     dest_dir.create_dir_all().unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("-s")
-        .arg("absolute")
+    copy()
+        .arg("-s=absolute")
         .arg(source.path())
         .arg(dest_dir.path())
         .assert()
@@ -356,10 +459,9 @@ fn test_symlink_directory_recursive() {
     source_dir.child("file1.txt").write_str("content1").unwrap();
     source_dir.child("file2.txt").write_str("content2").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-r")
-        .arg("-s")
-        .arg("relative")
+        .arg("-s=relative")
         .arg(source_dir.path())
         .arg(dest_dir.path())
         .assert()
@@ -398,7 +500,7 @@ fn test_preserve_existing_symlink() {
 
     symlink(actual_file.path(), source_link.path()).unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-P") // no-dereference
         .arg(source_link.path())
         .arg(dest_dir.path())
@@ -422,7 +524,7 @@ fn test_hardlink_single_file() {
 
     source.write_str("content").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-l")
         .arg(source.path())
         .arg(dest.path())
@@ -448,7 +550,7 @@ fn test_hardlink_multiple_files() {
     file2.write_str("content2").unwrap();
     dest_dir.create_dir_all().unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-l")
         .arg(file1.path())
         .arg(file2.path())
@@ -472,9 +574,8 @@ fn test_backup_simple() {
     source.write_str("new content").unwrap();
     dest.write_str("old content").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("-b")
-        .arg("simple")
+    copy()
+        .arg("-b=simple")
         .arg(source.path())
         .arg(dest.path())
         .assert()
@@ -482,28 +583,6 @@ fn test_backup_simple() {
 
     dest.assert("new content");
     temp.child("dest.txt~").assert("old content");
-}
-
-#[test]
-fn test_backup_failure_is_reported() {
-    let temp = assert_fs::TempDir::new().unwrap();
-    let source = temp.child("source.txt");
-    let dest = temp.child("dest.txt");
-    let backup_dir = temp.child("dest.txt~");
-
-    source.write_str("new").unwrap();
-    dest.write_str("old").unwrap();
-    backup_dir.create_dir_all().unwrap();
-
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("--backup=simple")
-        .arg(source.path())
-        .arg(dest.path())
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("Failed to create backup"));
-
-    dest.assert("old");
 }
 
 #[test]
@@ -515,9 +594,8 @@ fn test_backup_numbered() {
     source.write_str("version 1").unwrap();
     dest.write_str("version 0").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("-b")
-        .arg("numbered")
+    copy()
+        .arg("-b=numbered")
         .arg(source.path())
         .arg(dest.path())
         .assert()
@@ -527,9 +605,8 @@ fn test_backup_numbered() {
 
     source.write_str("version 2").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("-b")
-        .arg("numbered")
+    copy()
+        .arg("-b=numbered")
         .arg(source.path())
         .arg(dest.path())
         .assert()
@@ -548,9 +625,8 @@ fn test_backup_existing_mode() {
     dest.write_str("old").unwrap();
 
     // First backup with existing mode (no numbered backups exist)
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("-b")
-        .arg("existing")
+    copy()
+        .arg("-b=existing")
         .arg(source.path())
         .arg(dest.path())
         .assert()
@@ -565,9 +641,8 @@ fn test_backup_existing_mode() {
     dest.write_str("new").unwrap();
 
     // Now it should use numbered
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("-b")
-        .arg("existing")
+    copy()
+        .arg("-b=existing")
         .arg(source.path())
         .arg(dest.path())
         .assert()
@@ -589,9 +664,8 @@ fn test_preserve_mode() {
     perms.set_mode(0o755);
     fs::set_permissions(source.path(), perms).unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("-p")
-        .arg("mode")
+    copy()
+        .arg("-p=mode")
         .arg(source.path())
         .arg(dest.path())
         .assert()
@@ -611,9 +685,8 @@ fn test_preserve_timestamps() {
 
     std::thread::sleep(std::time::Duration::from_millis(100));
 
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("-p")
-        .arg("timestamps")
+    copy()
+        .arg("-p=timestamps")
         .arg(source.path())
         .arg(dest.path())
         .assert()
@@ -640,7 +713,7 @@ fn test_attributes_only() {
     source.write_str("source content").unwrap();
     dest.write_str("dest content").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("--attributes-only")
         .arg(source.path())
         .arg(dest.path())
@@ -666,7 +739,7 @@ fn test_exclude_basename() {
 
     dest_dir.create_dir_all().unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-r")
         .arg("-e")
         .arg("node_modules")
@@ -689,7 +762,7 @@ fn test_exclude_glob_pattern() {
     source_dir.child("temp.tmp").write_str("exclude").unwrap();
     source_dir.child("cache.tmp").write_str("exclude").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-r")
         .arg("-e")
         .arg("*.tmp")
@@ -715,7 +788,7 @@ fn test_exclude_multiple_patterns() {
     source_dir.child("file.log").write_str("exclude").unwrap();
     source_dir.child(".git").create_dir_all().unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-r")
         .arg("-e")
         .arg("*.tmp,*.log,.git")
@@ -748,7 +821,7 @@ fn test_exclude_relative_path() {
         .unwrap();
     source_dir.child("other.txt").write_str("keep").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-r")
         .arg("-e")
         .arg("subdir/exclude.txt")
@@ -773,10 +846,8 @@ fn test_parents_flag() {
     source_file.write_str("content").unwrap();
     dest_dir.create_dir_all().unwrap();
 
-    let original_dir = std::env::current_dir().unwrap();
-    std::env::set_current_dir(temp.path()).unwrap();
-
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
+        .current_dir(temp.path())
         .arg("--parents")
         .arg("a/b/c/file.txt")
         .arg("dest")
@@ -784,8 +855,6 @@ fn test_parents_flag() {
         .success();
 
     temp.child("dest/a/b/c/file.txt").assert("content");
-
-    std::env::set_current_dir(original_dir).unwrap();
 }
 
 #[test]
@@ -804,7 +873,7 @@ fn test_parents_multiple_files_absolute() {
     let file2 = file2_dir.child("file2.txt");
     file2.write_str("content2").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("--parents")
         .arg(file1.path())
         .arg(file2.path())
@@ -834,7 +903,7 @@ fn test_dereference_command_line() {
     let dest_dir = temp.child("dest");
     dest_dir.create_dir_all().unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-r")
         .arg("-H")
         .arg(symlink_dir.path())
@@ -861,7 +930,7 @@ fn test_dereference_always() {
 
     let dest_dir = temp.child("dest");
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-r")
         .arg("-L")
         .arg(source_dir.path())
@@ -882,7 +951,7 @@ fn test_symlink_hardlink_conflict() {
 
     source.write_str("content").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-s")
         .arg("-l")
         .arg(source.path())
@@ -900,7 +969,7 @@ fn test_symlink_resume_conflict() {
 
     source.write_str("content").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-s")
         .arg("--resume")
         .arg(source.path())
@@ -918,7 +987,7 @@ fn test_dereference_flags_conflict() {
 
     source.write_str("content").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-P")
         .arg("-L")
         .arg(source.path())
@@ -936,7 +1005,7 @@ fn test_copy_empty_file() {
 
     source.write_str("").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg(source.path())
         .arg(dest.path())
         .assert()
@@ -954,7 +1023,7 @@ fn test_copy_to_existing_directory() {
     source.write_str("content").unwrap();
     dest_dir.create_dir_all().unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg(source.path())
         .arg(dest_dir.path())
         .assert()
@@ -972,7 +1041,7 @@ fn test_copy_directory_to_file_fails() {
     source_dir.create_dir_all().unwrap();
     dest_file.write_str("existing").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-r")
         .arg(source_dir.path())
         .arg(dest_file.path())
@@ -989,7 +1058,7 @@ fn test_copy_special_characters_in_filename() {
     source.write_str("content").unwrap();
     dest_dir.create_dir_all().unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg(source.path())
         .arg(dest_dir.path())
         .assert()
@@ -1012,7 +1081,7 @@ fn test_copy_nested_directories() {
         .write_str("deep content")
         .unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("-r")
         .arg(temp.child("a").path())
         .arg(dest_dir.path())
@@ -1031,7 +1100,7 @@ fn test_remove_destination_flag() {
     source.write_str("new").unwrap();
     dest.write_str("old").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("--remove-destination")
         .arg(source.path())
         .arg(dest.path())
@@ -1051,7 +1120,7 @@ fn test_copy_very_long_filename() {
     source.write_str("content").unwrap();
     dest_dir.create_dir_all().unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg(source.path())
         .arg(dest_dir.path())
         .assert()
@@ -1064,7 +1133,7 @@ fn test_copy_very_long_filename() {
 fn test_config_init() {
     let temp = assert_fs::TempDir::new().unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("config")
         .arg("init")
         .env("HOME", temp.path())
@@ -1072,7 +1141,7 @@ fn test_config_init() {
         .assert()
         .success();
 
-    let config_path = temp.path().join(".config/copy/copyconfig.toml");
+    let config_path = user_config_dir(temp.path()).join("copyconfig.toml");
     assert!(config_path.exists());
 
     let contents = fs::read_to_string(&config_path).unwrap();
@@ -1084,13 +1153,13 @@ fn test_config_init() {
 #[test]
 fn test_config_init_force_overwrite() {
     let temp = assert_fs::TempDir::new().unwrap();
-    let config_dir = temp.path().join(".config/copy");
+    let config_dir = user_config_dir(temp.path());
     fs::create_dir_all(&config_dir).unwrap();
 
     let config_path = config_dir.join("copyconfig.toml");
     fs::write(&config_path, "old config").unwrap();
 
-    Command::new(cargo::cargo_bin!("copy"))
+    copy()
         .arg("config")
         .arg("init")
         .arg("--force")
@@ -1105,20 +1174,410 @@ fn test_config_init_force_overwrite() {
 
 #[test]
 fn test_config_show() {
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("config")
-        .arg("show")
-        .assert()
-        .success();
+    copy().arg("config").arg("show").assert().success();
 }
 
 #[test]
 fn test_config_path() {
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("config")
-        .arg("path")
+    copy().arg("config").arg("path").assert().success();
+}
+
+#[test]
+fn test_no_config_flag() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let config_dir = user_config_dir(temp.path());
+    fs::create_dir_all(&config_dir).unwrap();
+
+    let config_path = config_dir.join("copyconfig.toml");
+    fs::write(
+        &config_path,
+        r#"
+[copy]
+force = true
+"#,
+    )
+    .unwrap();
+
+    let source = temp.child("source.txt");
+    let dest = temp.child("dest.txt");
+
+    source.write_str("new").unwrap();
+    dest.write_str("old").unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(dest.path()).unwrap().permissions();
+        perms.set_mode(0o444);
+        fs::set_permissions(dest.path(), perms).unwrap();
+    }
+
+    // With --no-config, should fail without force
+    copy()
+        .arg("--no-config")
+        .arg(source.path())
+        .arg(dest.path())
+        .env("HOME", temp.path())
+        .env("XDG_CONFIG_HOME", temp.path().join(".config"))
+        .assert()
+        .failure();
+}
+
+#[test]
+fn test_resume_skips_identical_files() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let source_dir = temp.child("source");
+    let dest_dir = temp.child("dest");
+
+    source_dir.create_dir_all().unwrap();
+    dest_dir.create_dir_all().unwrap();
+
+    // Create files that are already copied
+    source_dir.child("file1.txt").write_str("content1").unwrap();
+    source_dir.child("file2.txt").write_str("content2").unwrap();
+
+    std::thread::sleep(std::time::Duration::from_millis(100));
+
+    dest_dir.child("source").create_dir_all().unwrap();
+    dest_dir
+        .child("source/file1.txt")
+        .write_str("content1")
+        .unwrap();
+
+    // Create a file that needs updating
+    source_dir
+        .child("file3.txt")
+        .write_str("new content")
+        .unwrap();
+
+    copy()
+        .arg("-r")
+        .arg("--resume")
+        .arg(source_dir.path())
+        .arg(dest_dir.path())
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Skipping 1"));
+}
+
+#[test]
+fn test_resume_with_size_mismatch() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let source = temp.child("source.txt");
+    let dest_dir = temp.child("dest");
+
+    source.write_str("new longer content").unwrap();
+
+    dest_dir.create_dir_all().unwrap();
+    let dest_file = dest_dir.child("source.txt");
+    dest_file.write_str("old").unwrap();
+
+    copy()
+        .arg("--resume")
+        .arg(source.path())
+        .arg(dest_dir.path())
         .assert()
         .success();
+
+    dest_file.assert("new longer content");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn test_reflink_auto() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let source = temp.child("source.txt");
+    let dest = temp.child("dest.txt");
+
+    source.write_str("reflink content").unwrap();
+
+    copy()
+        .arg("--reflink=auto")
+        .arg(source.path())
+        .arg(dest.path())
+        .assert()
+        .success();
+
+    dest.assert("reflink content");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn test_reflink_never() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let source = temp.child("source.txt");
+    let dest = temp.child("dest.txt");
+
+    source.write_str("content").unwrap();
+
+    copy()
+        .arg("--reflink=never")
+        .arg(source.path())
+        .arg(dest.path())
+        .assert()
+        .success();
+
+    dest.assert("content");
+}
+
+#[test]
+fn test_copy_multiple_large_files() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let dest_dir = temp.child("dest");
+    dest_dir.create_dir_all().unwrap();
+
+    let size = 10 * 1024 * 1024; // 10MB each
+    let content = vec![0u8; size];
+
+    let mut files = Vec::new();
+    for i in 0..3 {
+        let file = temp.child(format!("large_{}.bin", i));
+        fs::write(file.path(), &content).unwrap();
+        files.push(file);
+    }
+
+    let mut cmd = copy();
+    cmd.arg("-j").arg("2").arg("-t").arg(dest_dir.path());
+
+    for file in &files {
+        cmd.arg(file.path());
+    }
+
+    cmd.assert().success();
+
+    for i in 0..3 {
+        let dest_file = dest_dir.child(format!("large_{}.bin", i));
+        assert_eq!(fs::metadata(dest_file.path()).unwrap().len(), size as u64);
+    }
+}
+
+#[test]
+fn test_copy_file_with_different_buffer_sizes() {
+    let temp = assert_fs::TempDir::new().unwrap();
+
+    // Test different file sizes to trigger different buffer sizes
+    let test_sizes = vec![
+        (500 * 1024, "small"),        // < 1MB
+        (5 * 1024 * 1024, "medium"),  // 5MB
+        (100 * 1024 * 1024, "large"), // 100MB
+    ];
+
+    for (size, name) in test_sizes {
+        let source = temp.child(format!("source_{}.bin", name));
+        let dest = temp.child(format!("dest_{}.bin", name));
+
+        let content = vec![42u8; size];
+        fs::write(source.path(), &content).unwrap();
+
+        copy()
+            .arg(source.path())
+            .arg(dest.path())
+            .assert()
+            .success();
+
+        assert_eq!(fs::metadata(dest.path()).unwrap().len(), size as u64);
+    }
+}
+
+#[test]
+fn test_implicit_copy_command() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let source = temp.child("source.txt");
+    let dest = temp.child("dest.txt");
+
+    source.write_str("implicit").unwrap();
+
+    // Should work without explicit "copy" subcommand
+    copy()
+        .arg(source.path())
+        .arg(dest.path())
+        .assert()
+        .success();
+
+    dest.assert("implicit");
+}
+
+#[test]
+fn test_help_flag() {
+    copy()
+        .arg("--help")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Usage:"));
+}
+
+#[test]
+fn test_version_flag() {
+    copy().arg("--version").assert().success();
+}
+
+#[test]
+fn test_copy_help() {
+    copy()
+        .arg("copy")
+        .arg("--help")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("recursive"));
+}
+
+#[test]
+#[cfg(unix)]
+fn test_copy_readonly_source() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = assert_fs::TempDir::new().unwrap();
+    let source = temp.child("readonly.txt");
+    let dest = temp.child("dest.txt");
+
+    source.write_str("readonly content").unwrap();
+
+    let mut perms = fs::metadata(source.path()).unwrap().permissions();
+    perms.set_mode(0o444);
+    fs::set_permissions(source.path(), perms).unwrap();
+
+    copy()
+        .arg(source.path())
+        .arg(dest.path())
+        .assert()
+        .success();
+
+    dest.assert("readonly content");
+}
+
+#[test]
+fn test_destination_parent_not_exist() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let source = temp.child("source.txt");
+    let dest = temp.child("nonexistent/dir/dest.txt");
+
+    source.write_str("content").unwrap();
+
+    copy()
+        .arg(source.path())
+        .arg(dest.path())
+        .assert()
+        .failure();
+}
+
+#[test]
+fn test_copy_with_multiple_flags() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let source_dir = temp.child("source");
+    let dest_dir = temp.child("dest");
+
+    source_dir.create_dir_all().unwrap();
+    source_dir.child("file1.txt").write_str("content1").unwrap();
+    source_dir.child("file2.log").write_str("log").unwrap();
+    source_dir.child("subdir").create_dir_all().unwrap();
+    source_dir
+        .child("subdir/file3.txt")
+        .write_str("content3")
+        .unwrap();
+
+    copy()
+        .arg("-r")
+        .arg("-f")
+        .arg("-p=mode,timestamps")
+        .arg("-e")
+        .arg("*.log")
+        .arg("-j")
+        .arg("4")
+        .arg(source_dir.path())
+        .arg(dest_dir.path())
+        .assert()
+        .success();
+
+    dest_dir.child("source/file1.txt").assert("content1");
+    dest_dir.child("source/subdir/file3.txt").assert("content3");
+    assert!(!dest_dir.child("source/file2.log").path().exists());
+}
+
+#[test]
+fn test_copy_dotfiles() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let source_dir = temp.child("source");
+    let dest_dir = temp.child("dest");
+
+    source_dir.create_dir_all().unwrap();
+    source_dir
+        .child(".hidden")
+        .write_str("hidden content")
+        .unwrap();
+    source_dir.child(".config").create_dir_all().unwrap();
+    source_dir
+        .child(".config/app.conf")
+        .write_str("config")
+        .unwrap();
+
+    copy()
+        .arg("-r")
+        .arg(source_dir.path())
+        .arg(dest_dir.path())
+        .assert()
+        .success();
+
+    dest_dir.child("source/.hidden").assert("hidden content");
+    dest_dir.child("source/.config/app.conf").assert("config");
+}
+
+#[test]
+fn test_copy_unicode_filenames() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let source = temp.child("файл.txt"); // Cyrillic
+    let dest_dir = temp.child("dest");
+
+    source.write_str("unicode content").unwrap();
+    dest_dir.create_dir_all().unwrap();
+
+    copy()
+        .arg(source.path())
+        .arg(dest_dir.path())
+        .assert()
+        .success();
+
+    dest_dir.child("файл.txt").assert("unicode content");
+}
+
+#[test]
+fn test_copy_empty_directory() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let source_dir = temp.child("empty_source");
+    let dest_dir = temp.child("dest");
+
+    source_dir.create_dir_all().unwrap();
+
+    copy()
+        .arg("-r")
+        .arg(source_dir.path())
+        .arg(dest_dir.path())
+        .assert()
+        .success();
+
+    assert!(dest_dir.child("empty_source").path().exists());
+    assert!(dest_dir.child("empty_source").path().is_dir());
+}
+
+#[test]
+fn test_backup_failure_is_reported() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let source = temp.child("source.txt");
+    let dest = temp.child("dest.txt");
+    let backup_dir = temp.child("dest.txt~");
+
+    source.write_str("new").unwrap();
+    dest.write_str("old").unwrap();
+    backup_dir.create_dir_all().unwrap();
+
+    Command::new(cargo::cargo_bin!("copy"))
+        .arg("--backup=simple")
+        .arg(source.path())
+        .arg(dest.path())
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("Failed to create backup"));
+
+    dest.assert("old");
 }
 
 #[test]
@@ -1180,385 +1639,4 @@ fn test_invalid_config_returns_error() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("Configuration error"));
-}
-
-#[test]
-fn test_no_config_flag() {
-    let temp = assert_fs::TempDir::new().unwrap();
-    let config_dir = temp.path().join(".config/copy");
-    fs::create_dir_all(&config_dir).unwrap();
-
-    let config_path = config_dir.join("copyconfig.toml");
-    fs::write(
-        &config_path,
-        r#"
-[copy]
-force = true
-"#,
-    )
-    .unwrap();
-
-    let source = temp.child("source.txt");
-    let dest = temp.child("dest.txt");
-
-    source.write_str("new").unwrap();
-    dest.write_str("old").unwrap();
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(dest.path()).unwrap().permissions();
-        perms.set_mode(0o444);
-        fs::set_permissions(dest.path(), perms).unwrap();
-    }
-
-    // With --no-config, should fail without force
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("--no-config")
-        .arg(source.path())
-        .arg(dest.path())
-        .env("HOME", temp.path())
-        .env("XDG_CONFIG_HOME", temp.path().join(".config"))
-        .assert()
-        .failure();
-}
-
-#[test]
-fn test_resume_skips_identical_files() {
-    let temp = assert_fs::TempDir::new().unwrap();
-    let source_dir = temp.child("source");
-    let dest_dir = temp.child("dest");
-
-    source_dir.create_dir_all().unwrap();
-    dest_dir.create_dir_all().unwrap();
-
-    // Create files that are already copied
-    source_dir.child("file1.txt").write_str("content1").unwrap();
-    source_dir.child("file2.txt").write_str("content2").unwrap();
-
-    std::thread::sleep(std::time::Duration::from_millis(100));
-
-    dest_dir.child("source").create_dir_all().unwrap();
-    dest_dir
-        .child("source/file1.txt")
-        .write_str("content1")
-        .unwrap();
-
-    // Create a file that needs updating
-    source_dir
-        .child("file3.txt")
-        .write_str("new content")
-        .unwrap();
-
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("-r")
-        .arg("--resume")
-        .arg(source_dir.path())
-        .arg(dest_dir.path())
-        .assert()
-        .success()
-        .stderr(predicate::str::contains("Skipping 1"));
-}
-
-#[test]
-fn test_resume_with_size_mismatch() {
-    let temp = assert_fs::TempDir::new().unwrap();
-    let source = temp.child("source.txt");
-    let dest_dir = temp.child("dest");
-
-    source.write_str("new longer content").unwrap();
-
-    dest_dir.create_dir_all().unwrap();
-    let dest_file = dest_dir.child("source.txt");
-    dest_file.write_str("old").unwrap();
-
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("--resume")
-        .arg(source.path())
-        .arg(dest_dir.path())
-        .assert()
-        .success();
-
-    dest_file.assert("new longer content");
-}
-
-#[test]
-#[cfg(target_os = "linux")]
-fn test_reflink_auto() {
-    let temp = assert_fs::TempDir::new().unwrap();
-    let source = temp.child("source.txt");
-    let dest = temp.child("dest.txt");
-
-    source.write_str("reflink content").unwrap();
-
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("--reflink")
-        .arg("auto")
-        .arg(source.path())
-        .arg(dest.path())
-        .assert()
-        .success();
-
-    dest.assert("reflink content");
-}
-
-#[test]
-#[cfg(target_os = "linux")]
-fn test_reflink_never() {
-    let temp = assert_fs::TempDir::new().unwrap();
-    let source = temp.child("source.txt");
-    let dest = temp.child("dest.txt");
-
-    source.write_str("content").unwrap();
-
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("--reflink")
-        .arg("never")
-        .arg(source.path())
-        .arg(dest.path())
-        .assert()
-        .success();
-
-    dest.assert("content");
-}
-
-#[test]
-fn test_copy_multiple_large_files() {
-    let temp = assert_fs::TempDir::new().unwrap();
-    let dest_dir = temp.child("dest");
-    dest_dir.create_dir_all().unwrap();
-
-    let size = 10 * 1024 * 1024; // 10MB each
-    let content = vec![0u8; size];
-
-    let mut files = Vec::new();
-    for i in 0..3 {
-        let file = temp.child(format!("large_{}.bin", i));
-        fs::write(file.path(), &content).unwrap();
-        files.push(file);
-    }
-
-    let mut cmd = Command::new(cargo::cargo_bin!("copy"));
-    cmd.arg("-j").arg("2").arg("-t").arg(dest_dir.path());
-
-    for file in &files {
-        cmd.arg(file.path());
-    }
-
-    cmd.assert().success();
-
-    for i in 0..3 {
-        let dest_file = dest_dir.child(format!("large_{}.bin", i));
-        assert_eq!(fs::metadata(dest_file.path()).unwrap().len(), size as u64);
-    }
-}
-
-#[test]
-fn test_copy_file_with_different_buffer_sizes() {
-    let temp = assert_fs::TempDir::new().unwrap();
-
-    // Test different file sizes to trigger different buffer sizes
-    let test_sizes = vec![
-        (500 * 1024, "small"),        // < 1MB
-        (5 * 1024 * 1024, "medium"),  // 5MB
-        (100 * 1024 * 1024, "large"), // 100MB
-    ];
-
-    for (size, name) in test_sizes {
-        let source = temp.child(format!("source_{}.bin", name));
-        let dest = temp.child(format!("dest_{}.bin", name));
-
-        let content = vec![42u8; size];
-        fs::write(source.path(), &content).unwrap();
-
-        Command::new(cargo::cargo_bin!("copy"))
-            .arg(source.path())
-            .arg(dest.path())
-            .assert()
-            .success();
-
-        assert_eq!(fs::metadata(dest.path()).unwrap().len(), size as u64);
-    }
-}
-
-#[test]
-fn test_implicit_copy_command() {
-    let temp = assert_fs::TempDir::new().unwrap();
-    let source = temp.child("source.txt");
-    let dest = temp.child("dest.txt");
-
-    source.write_str("implicit").unwrap();
-
-    // Should work without explicit "copy" subcommand
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg(source.path())
-        .arg(dest.path())
-        .assert()
-        .success();
-
-    dest.assert("implicit");
-}
-
-#[test]
-fn test_help_flag() {
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("--help")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("Usage:"));
-}
-
-#[test]
-fn test_version_flag() {
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("--version")
-        .assert()
-        .success();
-}
-
-#[test]
-fn test_copy_help() {
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("--help")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("recursive"));
-}
-
-#[test]
-#[cfg(unix)]
-fn test_copy_readonly_source() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let temp = assert_fs::TempDir::new().unwrap();
-    let source = temp.child("readonly.txt");
-    let dest = temp.child("dest.txt");
-
-    source.write_str("readonly content").unwrap();
-
-    let mut perms = fs::metadata(source.path()).unwrap().permissions();
-    perms.set_mode(0o444);
-    fs::set_permissions(source.path(), perms).unwrap();
-
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg(source.path())
-        .arg(dest.path())
-        .assert()
-        .success();
-
-    dest.assert("readonly content");
-}
-
-#[test]
-fn test_destination_parent_not_exist() {
-    let temp = assert_fs::TempDir::new().unwrap();
-    let source = temp.child("source.txt");
-    let dest = temp.child("nonexistent/dir/dest.txt");
-
-    source.write_str("content").unwrap();
-
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg(source.path())
-        .arg(dest.path())
-        .assert()
-        .failure();
-}
-
-#[test]
-fn test_copy_with_multiple_flags() {
-    let temp = assert_fs::TempDir::new().unwrap();
-    let source_dir = temp.child("source");
-    let dest_dir = temp.child("dest");
-
-    source_dir.create_dir_all().unwrap();
-    source_dir.child("file1.txt").write_str("content1").unwrap();
-    source_dir.child("file2.log").write_str("log").unwrap();
-    source_dir.child("subdir").create_dir_all().unwrap();
-    source_dir
-        .child("subdir/file3.txt")
-        .write_str("content3")
-        .unwrap();
-
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("-r")
-        .arg("-f")
-        .arg("-p")
-        .arg("mode,timestamps")
-        .arg("-e")
-        .arg("*.log")
-        .arg("-j")
-        .arg("4")
-        .arg(source_dir.path())
-        .arg(dest_dir.path())
-        .assert()
-        .success();
-
-    dest_dir.child("source/file1.txt").assert("content1");
-    dest_dir.child("source/subdir/file3.txt").assert("content3");
-    assert!(!dest_dir.child("source/file2.log").path().exists());
-}
-
-#[test]
-fn test_copy_dotfiles() {
-    let temp = assert_fs::TempDir::new().unwrap();
-    let source_dir = temp.child("source");
-    let dest_dir = temp.child("dest");
-
-    source_dir.create_dir_all().unwrap();
-    source_dir
-        .child(".hidden")
-        .write_str("hidden content")
-        .unwrap();
-    source_dir.child(".config").create_dir_all().unwrap();
-    source_dir
-        .child(".config/app.conf")
-        .write_str("config")
-        .unwrap();
-
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("-r")
-        .arg(source_dir.path())
-        .arg(dest_dir.path())
-        .assert()
-        .success();
-
-    dest_dir.child("source/.hidden").assert("hidden content");
-    dest_dir.child("source/.config/app.conf").assert("config");
-}
-
-#[test]
-fn test_copy_unicode_filenames() {
-    let temp = assert_fs::TempDir::new().unwrap();
-    let source = temp.child("файл.txt"); // Cyrillic
-    let dest_dir = temp.child("dest");
-
-    source.write_str("unicode content").unwrap();
-    dest_dir.create_dir_all().unwrap();
-
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg(source.path())
-        .arg(dest_dir.path())
-        .assert()
-        .success();
-
-    dest_dir.child("файл.txt").assert("unicode content");
-}
-
-#[test]
-fn test_copy_empty_directory() {
-    let temp = assert_fs::TempDir::new().unwrap();
-    let source_dir = temp.child("empty_source");
-    let dest_dir = temp.child("dest");
-
-    source_dir.create_dir_all().unwrap();
-
-    Command::new(cargo::cargo_bin!("copy"))
-        .arg("-r")
-        .arg(source_dir.path())
-        .arg(dest_dir.path())
-        .assert()
-        .success();
-
-    assert!(dest_dir.child("empty_source").path().exists());
-    assert!(dest_dir.child("empty_source").path().is_dir());
 }

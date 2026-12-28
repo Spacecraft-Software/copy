@@ -1,6 +1,6 @@
 use copy::cli::args::CLIArgs;
 use copy::core::copy::{copy, multiple_copy};
-use copy::error::CliError;
+use copy::error::{CliError, CopyError};
 use signal_hook::consts::signal::*;
 use signal_hook::iterator::Signals;
 use std::process;
@@ -61,6 +61,9 @@ fn main() {
                 eprintln!("Resume with: copy --resume [original command]");
                 eprintln!("Completed files will be skipped automatically");
                 process::exit(130); // SIGINT
+            } else if let CopyError::OverwriteDeclined(_) = e {
+                // GNU cp: declining an -i prompt is silent but exits 1.
+                process::exit(1);
             } else {
                 eprintln!("Error copying file: {}", e);
                 process::exit(1);

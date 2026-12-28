@@ -23,6 +23,7 @@ path = [
   "install.sh",
   "benchmarks/*.sh",
   "tests/gnu/*.sh",
+  "tests/gnu/expected-failures",
   ".github/workflows/*.yml",
   ".gitignore",
   "packaging/aur/.SRCINFO",
@@ -33,9 +34,9 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = [
-  "CLAUDE.md",
   "README.md",
   "README_CRATES.md",
+  "CHANGELOG.md",
   "CONTRIBUTING.md",
   "docs/*.md",
   "benchmarks/*.md",
