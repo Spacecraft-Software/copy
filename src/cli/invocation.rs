@@ -54,13 +54,14 @@ impl Invocation {
     }
 
     /// The command line with `./` in front of the first argument that is `name`,
-    /// so that it is taken for a file.
+    /// so that it is taken for a file. A dry run, because a hint must be safe.
     pub fn with_path_prefix(&self, name: &str) -> String {
         let mut changed = self.clone();
         if let Some(arg) = changed.args.iter_mut().find(|arg| *arg == name) {
             *arg = format!("./{name}").into();
         }
-        changed.command_line()
+        let is_dry_run = self.has("--dry-run");
+        changed.with_options(if is_dry_run { "" } else { "--dry-run" })
     }
 
     /// Whether one of the arguments is exactly `option`.

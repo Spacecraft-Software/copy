@@ -196,9 +196,10 @@ fn run<P: Program>(invocation: &Invocation, early: &Reporter) -> Result<(), Prob
 /// choose the output format may come before it; after anything else, a word
 /// such as `schema` is a file name.
 fn leading_command<P: Program>(invocation: &Invocation) -> Option<String> {
-    let mut words = invocation.args.iter().filter_map(|word| word.to_str());
+    // A word that is not UTF-8 is a file name, and ends the search.
+    let mut words = invocation.args.iter().map(|word| word.to_str());
     let first = loop {
-        let word = words.next()?;
+        let word = words.next()??;
         match word {
             "--json" | "--no-color" => {}
             "--format" | "--fields" | "--color" => {

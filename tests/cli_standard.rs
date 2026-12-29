@@ -386,6 +386,28 @@ fn no_hint_suggests_overwriting() {
 }
 
 #[test]
+fn hints_that_repeat_the_command_are_dry_runs() {
+    let cases: [&[&str]; 3] = [
+        &["--yes", "tree", "new"],
+        &["--dry-run", "tree", "new"],
+        &["schema", "--yes", "b"],
+    ];
+    for args in cases {
+        let dir = fixture();
+        fs::write(dir.path().join("schema"), "data").expect("write");
+        let before = snapshot(dir.path());
+        let output = run_with(AGENT, "copy", &dir, args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        let error = &json(&err(&output))["error"];
+        let hint = error["hint"].as_str().expect("hint");
+        let hinted: Vec<_> = hint.split(' ').skip(1).collect();
+        let output = run_with(AGENT, "copy", &dir, &hinted);
+        assert!(output.status.success(), "{hint}: {}", err(&output));
+        assert_eq!(snapshot(dir.path()), before, "{hint}");
+    }
+}
+
+#[test]
 fn a_dry_run_changes_nothing_and_shows_overwrites() {
     let copy_cases: [&[&str]; 8] = [
         &["a", "b"],
@@ -529,12 +551,12 @@ fn files_named_like_a_command_can_be_copied() {
         fs::write(dir.path().join("describe"), "data").expect("write");
         let output = run(binary, &dir, &["describe", "new"]);
         assert_eq!(output.status.code(), Some(2));
-        let hint = format!("hint: {binary} ./describe new");
+        let hint = format!("hint: {binary} --dry-run ./describe new");
         assert!(err(&output).contains(&hint), "{}", err(&output));
         fs::write(dir.path().join("schema"), "data").expect("write");
         let output = run(binary, &dir, &["schema", "new"]);
         assert_eq!(output.status.code(), Some(2));
-        let hint = format!("hint: {binary} ./schema new");
+        let hint = format!("hint: {binary} --dry-run ./schema new");
         assert!(err(&output).contains(&hint), "{}", err(&output));
     }
 }
@@ -610,6 +632,12 @@ fn print0_gives_exact_paths() {
     let mut paths: Vec<_> = output.stdout.split(|byte| *byte == 0).collect();
     paths.sort();
     assert_eq!(paths, [&b""[..], b"dst/a", b"dst/n\xff\n1"]);
+
+    // Such a name before a word like `schema` makes that word a file name too.
+    let mut command = self::command("copy", dir.path(), &[]);
+    let output = command.arg(name).arg("schema").output().expect("runs");
+    assert!(output.status.success(), "{}", err(&output));
+    assert_eq!(fs::read(dir.path().join("schema")).expect("read"), b"x");
 
     let output = run("copy", &dir, &["schema", "--print0"]);
     assert_eq!(output.status.code(), Some(2));
@@ -693,6 +721,12 @@ fn config_commands_follow_the_same_rules() {
     assert_eq!(json(&out(&output))["data"]["config"]["copy"]["parallel"], 7);
     let output = run("copy", &dir, &["config", "path"]);
     assert_eq!(out(&output).trim_end(), file.display().to_string());
+
+    let before = fs::read(&file).expect("read");
+    let bad_field = ["config", "init", "--force", "--json", "--fields", "bogus"];
+    let output = run("copy", &dir, &bad_field);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(fs::read(&file).expect("read"), before);
 
     fs::write(&file, "[copy]\nparallel = \"many\"\n").expect("write");
     let output = run_with(AGENT, "copy", &dir, &["a", "new"]);

@@ -225,6 +225,8 @@ An error has a code and a hint, which is a command that is safe to run:
   hint: ls -la .
 ```
 
+The one exception: after Ctrl-C, the hint is your own command with `--resume`.
+
 | Exit code | Meaning |
 |---|---|
 | 0 | Done, or skipped as asked |

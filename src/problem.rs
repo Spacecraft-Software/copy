@@ -285,7 +285,10 @@ fn copy_hint(error: &CopyError, code: &str, invocation: &Invocation) -> String {
     };
     match error {
         CopyError::NeedsConsent(_) => return dry_run,
-        CopyError::NeedsRecursive(_) => return invocation.with_options("-r"),
+        CopyError::NeedsRecursive(_) => {
+            let is_dry_run = invocation.has("--dry-run");
+            return invocation.with_options(if is_dry_run { "-r" } else { "-r --dry-run" });
+        }
         CopyError::Several(errors) => {
             return errors.first().map_or(help, |first| {
                 copy_hint(first, classify(first.kind()).0, invocation)
