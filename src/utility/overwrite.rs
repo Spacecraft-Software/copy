@@ -213,8 +213,8 @@ fn replaces(source: &Path, destination: &Path, action: Action, options: &CopyOpt
                 file_type.is_char_device() || file_type.is_fifo() || file_type.is_socket();
             !file_type.is_dir() && !is_stream && !same_file(source, destination)
         }
-        Action::Relink => true,
         _ if entry.is_dir() => false,
+        Action::Relink => true,
         Action::Symlink => {
             !(same_dir_entry(source, destination)
                 || is_inode_of(destination, source)
@@ -252,7 +252,7 @@ pub fn settle(plan: &mut CopyPlan, options: &CopyOptions) -> CopyResult<Settled>
         // Nothing can be occupied in a directory that does not exist yet, which
         // spares a fresh tree one lookup per file.
         let mut parents: HashMap<&Path, bool> = HashMap::new();
-        for (source, destination, action) in tasks(plan) {
+        for (source, destination, action) in tasks(plan, options) {
             let parent = destination.parent().unwrap_or(destination);
             let parent_exists = parent.as_os_str().is_empty()
                 || *parents.entry(parent).or_insert_with(|| parent.exists());
@@ -279,11 +279,23 @@ fn is_guarded(options: &CopyOptions) -> bool {
     options.overwrite != Overwrite::Allow || options.no_clobber
 }
 
-fn tasks(plan: &CopyPlan) -> impl Iterator<Item = (&Path, &Path, Action)> {
-    let files = plan
-        .files
-        .iter()
-        .map(|t| (t.source.as_path(), t.destination.as_path(), Action::Write));
+fn tasks<'a>(
+    plan: &'a CopyPlan,
+    options: &CopyOptions,
+) -> impl Iterator<Item = (&'a Path, &'a Path, Action)> {
+    // Must match `CopyPlan::link_duplicate_inodes`, which later turns every
+    // file but the first of a hard-linked group into a link to that first one.
+    let keeps_links = options.preserve.links;
+    let mut seen = HashSet::new();
+    let files = plan.files.iter().map(move |t| {
+        let is_repeat = keeps_links && t.inode_group.is_some_and(|group| !seen.insert(group));
+        let action = if is_repeat {
+            Action::Relink
+        } else {
+            Action::Write
+        };
+        (t.source.as_path(), t.destination.as_path(), action)
+    });
     let symlinks = plan
         .symlinks
         .iter()

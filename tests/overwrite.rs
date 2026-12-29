@@ -7,7 +7,7 @@
 use nix::pty::openpty;
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
@@ -340,4 +340,41 @@ fn a_file_name_cannot_forge_the_prompt() {
     let (_, shown) = ask("copy", dir.path(), &["a", name], "n\n");
     assert!(shown.contains(r"b\r\u{1b}[2K"), "{shown:?}");
     assert!(!shown.contains('\x1b'), "{shown:?}");
+}
+
+/// With `--preserve=links` the second name of a file is replaced by a link to
+/// the first copy, even where it is already a hard link to the source.
+#[test]
+fn replacing_a_name_with_a_preserved_link_is_asked_about_first() {
+    let args = ["--preserve=links", "src/a", "src/b", "dst"];
+    let setup = || {
+        let dir = TempDir::new().expect("temp dir");
+        fs::create_dir(dir.path().join("src")).expect("mkdir");
+        fs::create_dir(dir.path().join("dst")).expect("mkdir");
+        fs::write(dir.path().join("src/a"), "data").expect("write");
+        for name in ["src/b", "dst/b"] {
+            fs::hard_link(dir.path().join("src/a"), dir.path().join(name)).expect("link");
+        }
+        dir
+    };
+    let same = |dir: &TempDir, a: &str, b: &str| {
+        let inode = |name: &str| fs::metadata(dir.path().join(name)).expect("stat").ino();
+        inode(a) == inode(b)
+    };
+
+    let dir = setup();
+    let output = piped("copy", dir.path(), &args);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!dir.path().join("dst/a").exists());
+
+    let dir = setup();
+    let (status, shown) = ask("copy", dir.path(), &args, "y\n");
+    assert_eq!(status, Some(0), "{shown}");
+    assert!(same(&dir, "dst/a", "dst/b"));
+
+    let dir = setup();
+    let (status, shown) = ask("copy", dir.path(), &args, "n\n");
+    assert_eq!(status, Some(1), "{shown}");
+    assert!(dir.path().join("dst/a").exists());
+    assert!(same(&dir, "src/b", "dst/b"));
 }
