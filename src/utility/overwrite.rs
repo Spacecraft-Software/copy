@@ -119,17 +119,16 @@ fn ask(path: &Path, backup: Option<BackupMode>, abort: &AtomicBool) -> CopyResul
             .filter(|backup| backup.symlink_metadata().is_ok()),
         _ => None,
     };
-    let mut stderr = io::stderr().lock();
-    match old_backup {
-        Some(old) => write!(
-            stderr,
+    let question = match old_backup {
+        Some(old) => format!(
             "overwrite '{}' and its older backup '{}'? [y/N] ",
             printable(path),
             printable(&old)
-        )?,
-        None => write!(stderr, "overwrite '{}'? [y/N] ", printable(path))?,
-    }
-    stderr.flush()?;
+        ),
+        None => format!("overwrite '{}'? [y/N] ", printable(path)),
+    };
+    // One write: in pieces, the echo of early typing could land in the middle.
+    io::stderr().write_all(question.as_bytes())?;
 
     let stdin = io::stdin();
     loop {
