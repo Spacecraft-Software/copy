@@ -59,6 +59,8 @@ An error looks like this. `hint` is a command that is safe to run:
 {"error":{"code":"NOT_FOUND","exit_code":3,"message":"source `a` does not exist","hint":"ls -la .","timestamp":"2026-12-30T10:00:00Z","command":"copy a b"}}
 ```
 
+The one exception is code `INTERRUPTED`: its hint goes on with the same copy.
+
 To copy a file named `schema`, `describe` or `config`, write `./schema`.
 
 ## Exit codes

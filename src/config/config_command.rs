@@ -42,6 +42,10 @@ impl ConfigCommand {
         let from_cli = |error| Problem::from_cli(&error, reporter.invocation());
         match self {
             Self::Init { force, dry_run } => {
+                // Before the file is written: a usage error changes nothing.
+                reporter
+                    .check_fields(&["path", "created"])
+                    .map_err(from_cli)?;
                 let path = init_config(*force, *dry_run).map_err(from_cli)?;
                 if reporter.is_machine() {
                     let path = path.to_string_lossy();

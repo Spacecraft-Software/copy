@@ -91,7 +91,7 @@ before handing work back.
 - Linux fast path: `src/core/fast_copy.rs`
 - Preservation logic: `src/utility/preserve.rs`
 - Error types: `src/error.rs`
-- Error codes, exit codes and hints: `src/problem.rs`. A hint is a command that is safe to run, and never suggests `--yes`
+- Error codes, exit codes and hints: `src/problem.rs`. A hint is a command that is safe to run and never suggests `--yes`; one that repeats the user's command adds `--dry-run`, except for `--resume` after an interruption
 - Output formats and messages: `src/report.rs`; the options for them: `src/cli/output.rs`
 - `schema`, `describe` and the examples in `--help`: `src/cli/introspect.rs`. A new command needs an entry in `FACTS`; a new output field belongs in its schema there
 - Tests of output, exit codes and schemas: `tests/cli_standard.rs`
