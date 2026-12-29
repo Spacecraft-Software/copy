@@ -4,9 +4,27 @@
 # other = fail. Names listed in expected-failures are known, documented
 # differences from GNU cp (docs/gnu-compat.md) and are reported as XFAIL;
 # a listed test that passes is reported as XPASS so the list stays honest.
+# copy and move ask before they overwrite and GNU does not, so the tests see
+# wrappers that add --yes. A test that exports COPY_TEST_ASK gets the real thing.
 # Usage: PATH=target/release:$PATH tests/gnu/run.sh
 
 dir="$(cd "$(dirname "$0")" && pwd)"
+wrappers="$(mktemp -d)" || exit 1
+trap 'rm -rf "$wrappers"' EXIT
+for tool in copy move; do
+    real="$(command -v "$tool")" || continue
+    # The tests change directory, so a relative PATH entry must be resolved.
+    real="$(cd "$(dirname "$real")" && pwd)/$tool"
+    cat > "$wrappers/$tool" <<EOF
+#!/bin/sh
+[ -n "\${COPY_TEST_ASK:-}" ] || set -- --yes "\$@"
+exec "$real" "\$@"
+EOF
+    chmod +x "$wrappers/$tool"
+done
+PATH="$wrappers:$PATH"
+export PATH
+
 pass=0; fail=0; skip=0; xfail=0; xpass=0; failed=""; xpassed=""
 
 expected() {

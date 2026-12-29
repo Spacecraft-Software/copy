@@ -12,7 +12,8 @@ use crate::cli::move_args::MoveOptions;
 use crate::core::copy::copy;
 use crate::error::{CopyError, CopyResult};
 use crate::utility::backup::{create_backup, generate_backup_path};
-use crate::utility::helper::{prompt_overwrite, same_file};
+use crate::utility::helper::same_file;
+use crate::utility::overwrite::{Consent, Overwrite};
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,8 +22,55 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Disambiguates concurrent staging directories within a single process.
 static STAGING_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// Refusal for a target that was free when the user was asked.
+const APPEARED: &str = "a file appeared there during the move; not overwritten";
+
+/// One source and where it goes.
+#[derive(Debug)]
+struct Planned {
+    target: PathBuf,
+    is_dir: bool,
+    outcome: Outcome,
+}
+
+/// What stands at the target of a move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    /// Nothing there would be replaced.
+    Free,
+    /// Something there would be replaced, which needs consent.
+    Replaces,
+    /// `-n` or `-u` leaves the target alone.
+    Skip,
+}
+
 /// Move a single `source` to `destination`, resolving "into directory" targets.
 pub fn move_path(source: &Path, destination: &Path, options: &MoveOptions) -> CopyResult<()> {
+    let consent = obtain_consent(&[source], destination, options)?;
+    if move_one(source, destination, options, &consent)? {
+        Ok(())
+    } else {
+        Err(CopyError::OverwriteDeclined(source.to_path_buf()))
+    }
+}
+
+/// Ask about every target that would be replaced, before anything is moved.
+fn obtain_consent<P: AsRef<Path>>(
+    sources: &[P],
+    destination: &Path,
+    options: &MoveOptions,
+) -> CopyResult<Consent> {
+    // A source that cannot be moved is reported when its turn comes.
+    let occupied = sources
+        .iter()
+        .filter_map(|source| plan_move(source.as_ref(), destination, options).ok())
+        .filter(|planned| planned.outcome == Outcome::Replaces)
+        .map(|planned| planned.target)
+        .collect();
+    Consent::obtain(occupied, options.overwrite, options.backup, &options.abort)
+}
+
+fn plan_move(source: &Path, destination: &Path, options: &MoveOptions) -> CopyResult<Planned> {
     let source_metadata = std::fs::symlink_metadata(source)
         .map_err(|_| CopyError::InvalidSource(source.to_path_buf()))?;
 
@@ -33,32 +81,72 @@ pub fn move_path(source: &Path, destination: &Path, options: &MoveOptions) -> Co
     // it might be, or contain, the source.
     refuse_overlap(source, &target, is_dir)?;
 
-    // Overwrite policy is decided before any rename, since rename overwrites
-    // silently. Precedence: no-clobber, then update, then interactive.
-    if target_exists(&target) {
-        if options.no_clobber {
-            report_verbose(options, &format!("not overwriting '{}'", target.display()));
-            return Ok(());
-        }
-        if options.update && !source_is_newer(source, &target)? {
-            return Ok(());
-        }
-        if options.interactive && !prompt_overwrite(&target).map_err(CopyError::Io)? {
-            return Ok(());
-        }
-        if let Some(mode) = options.backup
-            && mode != BackupMode::None
-        {
-            let backup_path = generate_backup_path(&target, mode)?;
-            // `move --backup=simple d~ d` would rename `d` over the source.
-            if same_file(source, &backup_path) {
-                return Err(refusal(
-                    source,
-                    &target,
-                    "backing up the destination would destroy the source",
-                ));
+    let outcome = if !target_exists(&target) {
+        Outcome::Free
+    } else if options.no_clobber || options.update && !source_is_newer(source, &target)? {
+        Outcome::Skip
+    } else if is_replaced(&target, options) {
+        Outcome::Replaces
+    } else {
+        Outcome::Free
+    };
+    Ok(Planned {
+        target,
+        is_dir,
+        outcome,
+    })
+}
+
+/// Whether a move would replace what is at `target`. `rename(2)` never replaces
+/// a directory that holds anything, but `--backup` would move it aside.
+fn is_replaced(target: &Path, options: &MoveOptions) -> bool {
+    let backs_up = options.backup.is_some_and(|mode| mode != BackupMode::None);
+    std::fs::symlink_metadata(target).is_ok_and(|found| !found.is_dir() || backs_up)
+}
+
+/// Move one source. Returns `false` when the user declined to replace its target.
+fn move_one(
+    source: &Path,
+    destination: &Path,
+    options: &MoveOptions,
+    consent: &Consent,
+) -> CopyResult<bool> {
+    // Planned again, because moving earlier sources or waiting for an answer
+    // may have changed what is there.
+    let Planned {
+        target,
+        is_dir,
+        outcome,
+    } = plan_move(source, destination, options)?;
+    match outcome {
+        Outcome::Free => {}
+        Outcome::Skip => {
+            if options.no_clobber {
+                report_verbose(options, &format!("not overwriting '{}'", target.display()));
             }
-            create_backup(&target, &backup_path)?;
+            return Ok(true);
+        }
+        Outcome::Replaces if consent.is_declined(&target) => return Ok(false),
+        Outcome::Replaces
+            if options.overwrite != Overwrite::Allow && !consent.is_approved(&target) =>
+        {
+            return Err(refusal(source, &target, APPEARED));
+        }
+        Outcome::Replaces => {
+            if let Some(mode) = options.backup
+                && mode != BackupMode::None
+            {
+                let backup_path = generate_backup_path(&target, mode)?;
+                // `move --backup=simple d~ d` would rename `d` over the source.
+                if same_file(source, &backup_path) {
+                    return Err(refusal(
+                        source,
+                        &target,
+                        "backing up the destination would destroy the source",
+                    ));
+                }
+                create_backup(&target, &backup_path)?;
+            }
         }
     }
 
@@ -70,7 +158,7 @@ pub fn move_path(source: &Path, destination: &Path, options: &MoveOptions) -> Co
         match std::fs::rename(source, &target) {
             Ok(()) => {
                 report_renamed(options, source, &target);
-                return Ok(());
+                return Ok(true);
             }
             Err(error) if is_cross_device(&error) => {
                 // Different filesystem: fall through to copy + delete.
@@ -85,7 +173,9 @@ pub fn move_path(source: &Path, destination: &Path, options: &MoveOptions) -> Co
         }
     }
 
-    move_via_copy(source, &target, is_dir, options)
+    let may_replace = outcome == Outcome::Replaces;
+    move_via_copy(source, &target, is_dir, may_replace, options)?;
+    Ok(true)
 }
 
 /// Move every `source` into the directory `destination`.
@@ -98,6 +188,8 @@ pub fn move_multiple(
         return Err(CopyError::InvalidDestination(destination));
     }
 
+    let consent = obtain_consent(&sources, &destination, options)?;
+    let mut declined = None;
     let mut failures = 0usize;
     let mut moved_names = HashSet::new();
     for source in &sources {
@@ -111,9 +203,12 @@ pub fn move_multiple(
                 &destination.join(name),
                 "will not overwrite a file that was just moved there",
             )),
-            _ => move_path(source, &destination, options),
+            _ => move_one(source, &destination, options, &consent),
         };
-        if result.is_ok()
+        if matches!(result, Ok(false)) {
+            declined = Some(source.clone());
+        }
+        if matches!(result, Ok(true))
             && let Some(name) = source.file_name()
         {
             moved_names.insert(name.to_os_string());
@@ -129,7 +224,10 @@ pub fn move_multiple(
             "{failures} item(s) failed to move"
         ))));
     }
-    Ok(())
+    match declined {
+        Some(source) => Err(CopyError::OverwriteDeclined(source)),
+        None => Ok(()),
+    }
 }
 
 /// Cross-device / exclude fallback: copy the source into a staging directory on
@@ -141,6 +239,7 @@ fn move_via_copy(
     source: &Path,
     target: &Path,
     is_dir: bool,
+    may_replace: bool,
     options: &MoveOptions,
 ) -> CopyResult<()> {
     // The copy engine skips sockets and device nodes, so removing the source
@@ -154,7 +253,7 @@ fn move_via_copy(
     let staging = unique_staging_dir(dest_parent);
     std::fs::create_dir(&staging).map_err(CopyError::Io)?;
 
-    let placed = place_via_staging(source, target, &staging, options);
+    let placed = place_via_staging(source, target, &staging, may_replace, options);
     // On success the staging directory is empty. On failure it holds only
     // copies, so a failed cleanup loses nothing and must not hide the cause.
     if let Err(error) = std::fs::remove_dir_all(&staging) {
@@ -183,6 +282,7 @@ fn place_via_staging(
     source: &Path,
     target: &Path,
     staging: &Path,
+    may_replace: bool,
     options: &MoveOptions,
 ) -> CopyResult<()> {
     // `copy` nests the source under an existing directory (staging/name).
@@ -202,6 +302,10 @@ fn place_via_staging(
         verify_copied(source, &staged)?;
     }
 
+    // The copy may have taken long enough for a file to appear at the target.
+    if !may_replace && is_replaced(target, options) {
+        return Err(refusal(source, target, APPEARED));
+    }
     std::fs::rename(&staged, target).map_err(|error| refusal(source, target, &error.to_string()))
 }
 
@@ -402,8 +506,7 @@ mod tests {
 
     fn options() -> MoveOptions {
         MoveOptions {
-            force: false,
-            interactive: false,
+            overwrite: Overwrite::Refuse,
             no_clobber: false,
             update: false,
             backup: None,
@@ -481,7 +584,7 @@ mod tests {
         let target = dir.path().join("b.txt");
         fs::write(&source, b"payload").unwrap();
 
-        move_via_copy(&source, &target, false, &options()).unwrap();
+        move_via_copy(&source, &target, false, false, &options()).unwrap();
 
         assert!(!source.exists());
         assert_eq!(fs::read(&target).unwrap(), b"payload");
@@ -495,9 +598,24 @@ mod tests {
         fs::create_dir_all(source.join("sub")).unwrap();
         fs::write(source.join("sub/f.txt"), b"deep").unwrap();
 
-        move_via_copy(&source, &target, true, &options()).unwrap();
+        move_via_copy(&source, &target, true, false, &options()).unwrap();
 
         assert!(!source.exists());
         assert_eq!(fs::read(target.join("sub/f.txt")).unwrap(), b"deep");
+    }
+
+    #[test]
+    fn copy_fallback_keeps_a_target_nobody_agreed_to_replace() {
+        let dir = TempDir::new().unwrap();
+        let source = dir.path().join("a.txt");
+        let target = dir.path().join("b.txt");
+        fs::write(&source, b"new").unwrap();
+        fs::write(&target, b"old").unwrap();
+
+        assert!(move_via_copy(&source, &target, false, false, &options()).is_err());
+
+        assert_eq!(fs::read(&source).unwrap(), b"new");
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 }

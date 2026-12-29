@@ -1,3 +1,4 @@
+use crate::utility::overwrite::printable;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
@@ -49,6 +50,19 @@ pub enum CopyError {
     /// The user answered "no" to an -i overwrite prompt; like GNU cp the
     /// copy continues but the exit status becomes 1.
     OverwriteDeclined(PathBuf),
+    /// These files would be replaced and nobody can be asked. Reported before
+    /// anything is changed.
+    NeedsConsent(Vec<PathBuf>),
+}
+
+impl CopyError {
+    /// Process exit status: 2 when the command line has to change, else 1.
+    pub fn exit_code(&self) -> i32 {
+        match self {
+            CopyError::NeedsConsent(_) => 2,
+            _ => 1,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -95,6 +109,25 @@ impl fmt::Display for CopyError {
             CopyError::Io(e) => write!(f, "IO error: {}", e),
             CopyError::OverwriteDeclined(path) => {
                 write!(f, "not overwriting '{}'", path.display())
+            }
+            CopyError::NeedsConsent(paths) => {
+                /// Enough to recognize the problem without flooding the screen.
+                const SHOWN: usize = 5;
+                writeln!(
+                    f,
+                    "{} existing file(s) would be overwritten; nothing was changed:",
+                    paths.len()
+                )?;
+                for path in paths.iter().take(SHOWN) {
+                    writeln!(f, "  {}", printable(path))?;
+                }
+                if paths.len() > SHOWN {
+                    writeln!(f, "  ... and {} more", paths.len() - SHOWN)?;
+                }
+                write!(
+                    f,
+                    "Hint: add --yes (without -i) to overwrite, or -n to keep existing files"
+                )
             }
             CopyError::FileExists(path) => write!(f, "File already exists: {}", path.display()),
             CopyError::PermissionDenied(path) => write!(f, "Permission denied: {}", path.display()),
@@ -275,6 +308,7 @@ impl CopyError {
         match self {
             CopyError::Io(e) => e.kind(),
             CopyError::FileExists(_) => io::ErrorKind::AlreadyExists,
+            CopyError::NeedsConsent(_) => io::ErrorKind::AlreadyExists,
             CopyError::PermissionDenied(_) => io::ErrorKind::PermissionDenied,
             CopyError::InvalidSource(_) => io::ErrorKind::NotFound,
             CopyError::InvalidDestination(_) => io::ErrorKind::NotFound,

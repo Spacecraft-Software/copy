@@ -1,6 +1,7 @@
 pub mod backup;
 pub mod exclude;
 pub mod helper;
+pub mod overwrite;
 pub mod preprocess;
 pub mod preserve;
 pub mod progress_bar;

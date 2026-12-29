@@ -5,6 +5,7 @@ use crate::utility::exclude::{
     ExcludePattern, ExcludeRules, build_exclude_rules, parse_exclude_pattern_list,
 };
 use crate::utility::helper::parse_backup_mode;
+use crate::utility::overwrite::Overwrite;
 use crate::utility::preserve::PreserveAttr;
 use clap::Parser;
 use std::path::PathBuf;
@@ -38,10 +39,21 @@ pub struct MoveArgs {
     )]
     pub target_directory: Option<PathBuf>,
 
-    #[arg(short = 'i', long, help = "prompt before overwrite")]
+    #[arg(
+        short = 'i',
+        long,
+        help = "ask before each overwrite (the default); wins over --yes"
+    )]
     pub interactive: bool,
 
-    #[arg(short = 'f', long, help = "do not prompt before overwriting")]
+    #[arg(long, help = "overwrite existing files without asking")]
+    pub yes: bool,
+
+    #[arg(
+        short = 'f',
+        long,
+        help = "accepted for mv compatibility; does not skip the overwrite question"
+    )]
     pub force: bool,
 
     #[arg(
@@ -117,13 +129,12 @@ pub struct MoveArgs {
 
 /// Validated, merged options driving a move operation.
 ///
-/// The `force`/`interactive`/`no_clobber`/`update`/`backup` fields govern the
+/// The `overwrite`/`no_clobber`/`update`/`backup` fields govern the
 /// overwrite policy applied before any rename; the remaining fields seed the
 /// [`CopyOptions`] used only on the cross-device copy fallback.
 #[derive(Debug, Clone)]
 pub struct MoveOptions {
-    pub force: bool,
-    pub interactive: bool,
+    pub overwrite: Overwrite,
     pub no_clobber: bool,
     pub update: bool,
     pub backup: Option<BackupMode>,
@@ -143,6 +154,8 @@ impl MoveOptions {
         let mut options = CopyOptions::none();
         options.recursive = true;
         options.force = true;
+        // The copy goes to a new staging directory, which holds nothing to lose.
+        options.overwrite = Overwrite::Allow;
         options.preserve = self.preserve;
         options.parallel = self.parallel;
         options.reflink = self.reflink;
@@ -220,8 +233,7 @@ impl MoveArgs {
         };
 
         let options = MoveOptions {
-            force: self.force,
-            interactive: self.interactive,
+            overwrite: Overwrite::from_flags(self.yes, self.interactive),
             no_clobber: self.no_clobber,
             update: self.update,
             backup,

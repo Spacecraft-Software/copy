@@ -132,8 +132,8 @@ copy -r -e "node_modules" -e ".git" -e "target" my-project/ /backup/
 # Resume interrupted transfer
 copy -r --resume large_dataset/ /backup/
 
-# Deploy with safety (interactive + backups)
-copy -ri -b=numbered dist/ /var/www/production/
+# Deploy with safety (asks before overwriting, and keeps backups)
+copy -r -b=numbered dist/ /var/www/production/
 
 # Instant snapshot on Btrfs/XFS
 copy -r --reflink=always /data/ /snapshots/backup-$(date +%Y-%m-%d)/
@@ -145,6 +145,11 @@ copy -r -p=all photos/ /backup/photos/
 **See [examples.md](docs/examples.md) for detailed workflows and real-world scenarios.**
 
 ## Key Options
+
+`copy` and `move` never replace an existing file on their own. They ask first,
+and Enter means no. `--yes` skips the question; `-f`, `-b`, `-u` and config files
+do not. With no terminal, or under an agent or CI job, they stop with exit code 2
+before changing anything. Scripts that overwrite files need `--yes`.
 
 `-p`, `-s`, `-b` and `--reflink` take their optional value only with `=`, as in `-p=all`.
 
@@ -170,7 +175,8 @@ Copy Behavior:
   -n, --no-clobber         Never overwrite an existing file
       --resume             Resume interrupted transfers (checksum verified)
   -f, --force              Remove and retry if destination cannot be opened
-  -i, --interactive        Prompt before overwrite
+      --yes                Overwrite existing files without asking
+  -i, --interactive        Ask before each overwrite (the default); wins over --yes
       --parents            Use full source file name under DIRECTORY
       --attributes-only    Copy only attributes, not file data
       --remove-destination Remove destination file before copying
@@ -254,11 +260,11 @@ This crate also ships a `move` binary — a modern `mv` replacement that reuses 
 move old.txt new.txt          # rename
 move a.txt b.txt dest/        # move into a directory
 move -t dest/ a.txt b.txt     # target-directory form
-move -n / -i / -u / -b src dst
+move --yes / -n / -u / -b src dst
 move -e '*.log' -p project/ /mnt/backup/project/   # cross-fs, skip logs, preserve attrs
 ```
 
-Options: `-t`, `-i`, `-f`, `-n`, `-u`, `-b`, `-v`, plus `-j`, `--reflink`, `-e`, `-p` on the cross-device fallback. Run `move --help` for details. `copy` and `move` install together.
+Options: `-t`, `--yes`, `-i`, `-f`, `-n`, `-u`, `-b`, `-v`, plus `-j`, `--reflink`, `-e`, `-p` on the cross-device fallback. Run `move --help` for details. `copy` and `move` install together.
 
 ## Performance
 

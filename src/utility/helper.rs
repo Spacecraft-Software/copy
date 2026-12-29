@@ -102,7 +102,7 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
 
 /// True when `path` is itself (not via a symlink) the same inode as `target`.
 #[cfg(unix)]
-fn is_inode_of(path: &Path, target: &Path) -> bool {
+pub(crate) fn is_inode_of(path: &Path, target: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     match (std::fs::symlink_metadata(path), std::fs::metadata(target)) {
         (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
@@ -111,7 +111,7 @@ fn is_inode_of(path: &Path, target: &Path) -> bool {
 }
 
 #[cfg(not(unix))]
-fn is_inode_of(path: &Path, target: &Path) -> bool {
+pub(crate) fn is_inode_of(path: &Path, target: &Path) -> bool {
     same_file(path, target)
 }
 
@@ -130,9 +130,6 @@ pub fn create_symlink(task: &SymlinkTask, options: &CopyOptions) -> io::Result<(
         )));
     }
     if task.destination.is_symlink() || task.destination.try_exists().unwrap_or(false) {
-        if options.interactive && !prompt_overwrite(&task.destination).map_err(io::Error::other)? {
-            return Ok(());
-        }
         if options.attributes_only && !options.remove_destination {
             // --attributes-only must never remove destination data.
             return Err(io::Error::new(
@@ -195,10 +192,6 @@ pub fn create_hardlink(task: &HardlinkTask, options: &CopyOptions) -> CopyResult
         return Ok(());
     }
     if task.destination.try_exists()? {
-        if options.interactive && !prompt_overwrite(&task.destination)? {
-            return Ok(());
-        }
-
         if options.force || options.remove_destination || options.resume {
             if let Err(_e) = std::fs::remove_file(&task.destination) {
                 return Err(CopyError::HardlinkFailed {
@@ -223,11 +216,8 @@ pub fn create_hardlink(task: &HardlinkTask, options: &CopyOptions) -> CopyResult
 
 /// Recreate a named pipe at the destination (recursive copies only, like GNU cp -R).
 #[cfg(unix)]
-pub fn create_fifo(task: &FifoTask, options: &CopyOptions) -> CopyResult<()> {
+pub fn create_fifo(task: &FifoTask) -> CopyResult<()> {
     if task.destination.symlink_metadata().is_ok() {
-        if options.interactive && !prompt_overwrite(&task.destination)? {
-            return Ok(());
-        }
         std::fs::remove_file(&task.destination)?;
     }
     let path = std::ffi::CString::new(task.destination.as_os_str().as_encoded_bytes())
@@ -239,24 +229,12 @@ pub fn create_fifo(task: &FifoTask, options: &CopyOptions) -> CopyResult<()> {
 }
 
 #[cfg(not(unix))]
-pub fn create_fifo(task: &FifoTask, _options: &CopyOptions) -> CopyResult<()> {
+pub fn create_fifo(task: &FifoTask) -> CopyResult<()> {
     Err(CopyError::CopyFailed {
         source: task.source.clone(),
         destination: task.destination.clone(),
         reason: "named pipes are not supported on this platform".to_string(),
     })
-}
-
-pub fn prompt_overwrite(path: &Path) -> io::Result<bool> {
-    use std::io::{Write, stdin, stdout};
-
-    print!("overwrite '{}'? (y/n): ", path.display());
-    stdout().flush()?;
-
-    let mut input = String::new();
-    stdin().read_line(&mut input)?;
-
-    Ok(input.trim().eq_ignore_ascii_case("y"))
 }
 
 pub fn with_parents(dest: &Path, source: &Path) -> PathBuf {

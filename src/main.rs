@@ -64,9 +64,12 @@ fn main() {
             } else if let CopyError::OverwriteDeclined(_) = e {
                 // GNU cp: declining an -i prompt is silent but exits 1.
                 process::exit(1);
+            } else if let CopyError::NeedsConsent(_) = e {
+                eprintln!("Error: {}", e);
+                process::exit(e.exit_code());
             } else {
                 eprintln!("Error copying file: {}", e);
-                process::exit(1);
+                process::exit(e.exit_code());
             }
         }
     }

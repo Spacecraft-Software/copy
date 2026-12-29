@@ -4,6 +4,15 @@
 
 The `copy` fork, merged with upstream `cpx` 0.2.1.
 
+- **Breaking:** `copy` and `move` ask before they replace an existing file.
+  `--yes` skips the question; `-f`, `-b`, `-u` and config files do not. Without a
+  terminal, or under an agent or CI job, they exit with 2 before anything
+  changes. Scripts and aliases that overwrite files need `--yes`.
+- All questions come before the first write, go to stderr, and take Enter as no.
+  Ctrl-C at a question stops at once. `-i` now only undoes `--yes`.
+- `copy -n` also keeps existing files when copying symlinks, making links and
+  copying pipes.
+- `move` exits with 1 when you decline to replace a file.
 - `-p`, `-s`, `-b` and `--reflink` take their optional value only with `=`,
   as in `-p=all`.
 - Fixed data loss that upstream 0.2.1 still has: `copy link target` turned the
