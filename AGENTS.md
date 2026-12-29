@@ -116,3 +116,9 @@ Only Claude Code acts on this section.
 
 None. Do not assume `copy mcp`, `copy schema`, or `copy describe` exists unless
 implementing CLI Standard work explicitly.
+
+### engram scope
+
+The engram scope for this project is `copy`, not the folder name `cpx`. Give the
+scope each time: `/engram-ingest copy`, `/engram-context copy`, or
+`--scope copy` on the command line.
