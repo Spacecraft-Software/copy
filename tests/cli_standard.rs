@@ -700,6 +700,7 @@ fn config_commands_follow_the_same_rules() {
     let error = &json(&err(&output))["error"];
     assert_eq!(error["code"], "INVALID_CONFIG");
     assert!(error["message"].as_str().expect("text").contains("line 2"));
+    assert_eq!(error["hint"], format!("cat {}", file.display()));
     let output = run("copy", &dir, &["--config", "gone.toml", "a", "new"]);
     assert_eq!(output.status.code(), Some(3));
 }

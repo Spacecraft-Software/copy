@@ -187,9 +187,11 @@ impl Problem {
                 let hint = format!("ls -ld {}", operand(path));
                 Self::new(code, exit_code, message, hint)
             }
-            CliError::Config(_) => {
-                Self::new("INVALID_CONFIG", 2, message, "copy config path".to_string())
+            CliError::Config(ConfigError::Invalid { path, .. }) => {
+                let hint = format!("cat {}", operand(path));
+                Self::new("INVALID_CONFIG", 2, message, hint)
             }
+            CliError::Config(_) => Self::new("INVALID_CONFIG", 2, message, help),
             CliError::MissingArgument(_) => Self::new("MISSING_ARGUMENT", 2, message, help),
             _ => Self::new("INVALID_ARGUMENT", 2, message, help),
         }
