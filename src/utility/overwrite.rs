@@ -9,7 +9,9 @@
 //! plan and the rest still copies in parallel.
 
 use crate::cli::args::{BackupMode, CopyOptions};
+use crate::cli::output::Operator;
 use crate::error::{CopyError, CopyResult};
+use crate::report::{Reporter, Severity, printable};
 use crate::utility::backup::generate_backup_path;
 use crate::utility::helper::{is_inode_of, same_dir_entry, same_file};
 use crate::utility::preprocess::CopyPlan;
@@ -51,14 +53,9 @@ impl Overwrite {
 }
 
 /// A person can answer only with a terminal on both ends of the prompt and no
-/// agent or CI job in charge. Agent variables count when set to any value.
+/// agent or CI job in charge.
 fn can_ask() -> bool {
-    let is_set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
-    let in_ci = std::env::var("CI")
-        .is_ok_and(|value| !matches!(value.to_ascii_lowercase().as_str(), "" | "0" | "false"));
-    !is_set("AI_AGENT")
-        && !is_set("AGENT")
-        && !in_ci
+    Operator::detect() == Operator::Person
         && io::stdin().is_terminal()
         && io::stderr().is_terminal()
 }
@@ -113,20 +110,6 @@ impl Consent {
     }
 }
 
-/// Printable form of a path: control characters are escaped, so a file name
-/// cannot forge or hide part of a prompt.
-pub fn printable(path: &Path) -> String {
-    let mut printed = String::new();
-    for c in path.display().to_string().chars() {
-        if c.is_control() {
-            printed.extend(c.escape_default());
-        } else {
-            printed.push(c);
-        }
-    }
-    printed
-}
-
 /// Ask on stderr whether `path` may be replaced. Anything but "y" or "yes",
 /// including a bare Enter and end of input, means no.
 fn ask(path: &Path, backup: Option<BackupMode>, abort: &AtomicBool) -> CopyResult<bool> {
@@ -151,10 +134,7 @@ fn ask(path: &Path, backup: Option<BackupMode>, abort: &AtomicBool) -> CopyResul
     let stdin = io::stdin();
     loop {
         if abort.load(Ordering::Relaxed) {
-            return Err(CopyError::Io(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "Operation interrupted by user",
-            )));
+            return Err(CopyError::interrupted());
         }
         let mut waiting = [PollFd::new(stdin.as_fd(), PollFlags::POLLIN)];
         match poll(&mut waiting, PollTimeout::from(ABORT_CHECK_MS)) {
@@ -247,23 +227,10 @@ pub fn settle(plan: &mut CopyPlan, options: &CopyOptions) -> CopyResult<Settled>
         return Ok(settled);
     }
 
-    let mut occupied = Vec::new();
-    {
-        // Nothing can be occupied in a directory that does not exist yet, which
-        // spares a fresh tree one lookup per file.
-        let mut parents: HashMap<&Path, bool> = HashMap::new();
-        for (source, destination, action) in tasks(plan, options) {
-            let parent = destination.parent().unwrap_or(destination);
-            let parent_exists = parent.as_os_str().is_empty()
-                || *parents.entry(parent).or_insert_with(|| parent.exists());
-            if parent_exists && replaces(source, destination, action, options) {
-                occupied.push(destination.to_path_buf());
-            }
-        }
-    }
-
+    let occupied = occupied(plan, options);
     if options.no_clobber {
         // -n leaves existing files alone without a word, like GNU cp.
+        plan.kept_files += occupied.len();
         settled.consent.declined.extend(occupied);
     } else {
         settled.consent =
@@ -272,6 +239,39 @@ pub fn settle(plan: &mut CopyPlan, options: &CopyOptions) -> CopyResult<Settled>
     }
     plan.drop_destinations(&settled.consent.declined);
     Ok(settled)
+}
+
+/// Every destination in `plan` that carrying it out would replace.
+pub fn occupied(plan: &CopyPlan, options: &CopyOptions) -> Vec<PathBuf> {
+    let mut occupied = Vec::new();
+    // Nothing can be occupied in a directory that does not exist yet, which
+    // spares a fresh tree one lookup per file.
+    let mut parents: HashMap<&Path, bool> = HashMap::new();
+    for (source, destination, action) in tasks(plan, options) {
+        let parent = destination.parent().unwrap_or(destination);
+        let parent_exists = parent.as_os_str().is_empty()
+            || *parents.entry(parent).or_insert_with(|| parent.exists());
+        if parent_exists && replaces(source, destination, action, options) {
+            occupied.push(destination.to_path_buf());
+        }
+    }
+    occupied
+}
+
+/// In a dry run, say that the real run would not overwrite just like that.
+pub fn announce(count: usize, policy: Overwrite, reporter: &Reporter) {
+    if count == 0 || policy == Overwrite::Allow {
+        return;
+    }
+    let files = if count == 1 { "file" } else { "files" };
+    reporter.message(
+        Severity::Warn,
+        "NEEDS_YES",
+        &format!(
+            "the real run would ask before overwriting {count} existing {files}, or needs `--yes`"
+        ),
+        None,
+    );
 }
 
 /// Whether existing files are protected at all.
@@ -326,24 +326,28 @@ impl Settled {
 
     /// Last check before a write: a file that appeared after the questions were
     /// asked was never agreed to. This narrows the race to a few system calls.
+    /// Tells whether an existing file is about to be replaced.
     pub fn guard(
         &self,
         source: &Path,
         destination: &Path,
         action: Action,
         options: &CopyOptions,
-    ) -> CopyResult<()> {
-        if is_guarded(options)
-            && !self.consent.is_approved(destination)
-            && replaces(source, destination, action, options)
-        {
-            return Err(CopyError::CopyFailed {
-                source: source.to_path_buf(),
-                destination: destination.to_path_buf(),
-                reason: "a file appeared there during the copy; not overwritten".to_string(),
-            });
+    ) -> CopyResult<bool> {
+        // With --yes only machine-readable output needs to know.
+        if !is_guarded(options) && !options.reporter.is_machine() {
+            return Ok(false);
         }
-        Ok(())
+        let replaced = replaces(source, destination, action, options);
+        if replaced && is_guarded(options) && !self.consent.is_approved(destination) {
+            return Err(CopyError::refused(
+                source,
+                destination,
+                io::ErrorKind::AlreadyExists,
+                "a file appeared there during the copy; not overwritten",
+            ));
+        }
+        Ok(replaced)
     }
 }
 
@@ -368,11 +372,5 @@ mod tests {
         assert!(guard().is_ok());
         fs::write(&destination, "someone else's").unwrap();
         assert!(guard().is_err());
-    }
-
-    #[test]
-    fn control_characters_are_escaped() {
-        assert_eq!(printable(Path::new("a\x1b[2K\nb")), r"a\u{1b}[2K\nb");
-        assert_eq!(printable(Path::new("naïve file")), "naïve file");
     }
 }

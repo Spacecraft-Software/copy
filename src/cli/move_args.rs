@@ -1,6 +1,9 @@
 use crate::cli::args::{BackupMode, CopyOptions, ReflinkMode};
+use crate::cli::introspect::{LONG_VERSION, MoveCommands, help_footer};
+use crate::cli::output::OutputArgs;
 use crate::config::loader::{load_config, load_config_file};
 use crate::error::{CliError, CliResult};
+use crate::report::Reporter;
 use crate::utility::exclude::{
     ExcludePattern, ExcludeRules, build_exclude_rules, parse_exclude_pattern_list,
 };
@@ -21,7 +24,17 @@ const DEFAULT_PARALLEL: usize = 4;
 /// removal only when the rename cannot be done atomically (cross-device, or
 /// when `--exclude` means part of a directory must be left behind).
 #[derive(Parser, Debug)]
-#[command(name = "move", version = env!("CARGO_PKG_VERSION"))]
+#[command(
+    name = "move",
+    about = "Move or rename files and directories, asking before anything is overwritten",
+    long_about = None,
+    version = env!("CARGO_PKG_VERSION"),
+    long_version = LONG_VERSION,
+    after_help = help_footer("move"),
+    disable_help_subcommand = true,
+    args_conflicts_with_subcommands = true,
+    subcommand_negates_reqs = true
+)]
 pub struct MoveArgs {
     /// SOURCE... DEST, or just SOURCE... when -t/--target-directory is given
     #[arg(
@@ -81,8 +94,11 @@ pub struct MoveArgs {
     )]
     pub backup: Option<BackupMode>,
 
-    #[arg(short = 'v', long, help = "explain what is being done")]
-    pub verbose: bool,
+    #[arg(
+        long = "dry-run",
+        help = "show what would be done, including overwrites, and change nothing"
+    )]
+    pub dry_run: bool,
 
     #[arg(
         short = 'j',
@@ -125,6 +141,12 @@ pub struct MoveArgs {
 
     #[arg(long, help = "ignore all config files")]
     pub no_config: bool,
+
+    #[command(flatten)]
+    pub output: OutputArgs,
+
+    #[command(subcommand)]
+    pub command: Option<MoveCommands>,
 }
 
 /// Validated, merged options driving a move operation.
@@ -138,7 +160,8 @@ pub struct MoveOptions {
     pub no_clobber: bool,
     pub update: bool,
     pub backup: Option<BackupMode>,
-    pub verbose: bool,
+    /// Where results and messages go.
+    pub reporter: Reporter,
     pub parallel: usize,
     pub reflink: Option<ReflinkMode>,
     pub preserve: PreserveAttr,
@@ -161,16 +184,13 @@ impl MoveOptions {
         options.reflink = self.reflink;
         options.exclude_rules = self.exclude_rules.clone();
         options.abort = self.abort.clone();
+        // The move is one action, however many files it has to copy.
+        options.reporter = self.reporter.without_records();
         options
     }
 }
 
 impl MoveArgs {
-    /// Parse command-line arguments for the `move` binary.
-    pub fn parse() -> Self {
-        <Self as clap::Parser>::parse()
-    }
-
     /// Validate the parsed arguments, merge config defaults, and produce the
     /// `(sources, destination, options)` triple the binary dispatches on.
     pub fn validate(self) -> CliResult<(Vec<PathBuf>, PathBuf, MoveOptions)> {
@@ -225,7 +245,7 @@ impl MoveArgs {
             None => match sources.pop() {
                 Some(last) if !sources.is_empty() => last,
                 _ => {
-                    return Err(CliError::Validation(
+                    return Err(CliError::MissingArgument(
                         "missing destination operand (or use -t/--target-directory)".to_string(),
                     ));
                 }
@@ -237,7 +257,7 @@ impl MoveArgs {
             no_clobber: self.no_clobber,
             update: self.update,
             backup,
-            verbose: self.verbose,
+            reporter: Reporter::default(),
             parallel,
             reflink: self.reflink,
             preserve,

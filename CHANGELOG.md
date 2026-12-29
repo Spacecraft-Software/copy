@@ -13,6 +13,19 @@ The `copy` fork, merged with upstream `cpx` 0.2.1.
 - `copy -n` also keeps existing files when copying symlinks, making links and
   copying pipes.
 - `move` exits with 1 when you decline to replace a file.
+- **Breaking:** exit codes tell failures apart: 2 for wrong usage, 3 for a missing
+  file, 4 for a denied permission, 5 for a conflict and 143 after SIGTERM. Scripts
+  that test for exactly 1 must change.
+- **Breaking:** under an agent (`AI_AGENT` or `AGENT` set) or a CI job (`CI` true),
+  output is JSON. `--json` and `--format json|jsonl|yaml|csv` ask for it anywhere.
+- **Breaking:** `move schema` and `move describe`, and the same for `copy`, are
+  commands. Write `./schema` for a file of that name.
+- Errors have a code and a hint. Messages such as "created 2 symbolic links" and
+  the files that `move -n -v` keeps now go to stderr, with a tag such as `[OK]`.
+- Control characters in file names are escaped in text output.
+- Added `--dry-run`, `--fields`, `--quiet`, `--color`, `--no-color`,
+  `--absolute-time` and `--print0`.
+- `--help` has examples, and `--version` names the maintainer and the project.
 - Updated dependencies with known vulnerabilities and removed two unused ones.
 - Added `COMPLIANCE.md`, `SECURITY.md` and `SKILL.md`.
 - `-p`, `-s`, `-b` and `--reflink` take their optional value only with `=`,

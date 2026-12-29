@@ -263,7 +263,7 @@ fn test_copy_with_resume_flag() {
         .arg(dest_dir.path())
         .assert()
         .success()
-        .stderr(predicate::str::contains("Skipping"));
+        .stderr(predicate::str::contains("skipping"));
 
     dest.assert("Same content");
 }
@@ -985,7 +985,7 @@ fn test_symlink_resume_conflict() {
         .arg(dest.path())
         .assert()
         .failure()
-        .stderr(predicate::str::contains("continue"));
+        .stderr(predicate::str::contains("--resume"));
 }
 
 #[test]
@@ -1267,7 +1267,7 @@ fn test_resume_skips_identical_files() {
         .arg(dest_dir.path())
         .assert()
         .success()
-        .stderr(predicate::str::contains("Skipping 1"));
+        .stderr(predicate::str::contains("skipping 1 file "));
 }
 
 #[test]
@@ -1587,7 +1587,7 @@ fn test_backup_failure_is_reported() {
         .arg(dest.path())
         .assert()
         .failure()
-        .stderr(predicate::str::contains("Failed to create backup"));
+        .stderr(predicate::str::contains("failed to create backup"));
 
     dest.assert("old");
 }
@@ -1650,5 +1650,5 @@ fn test_invalid_config_returns_error() {
         .arg(dest.path())
         .assert()
         .failure()
-        .stderr(predicate::str::contains("Configuration error"));
+        .stderr(predicate::str::contains("configuration error"));
 }

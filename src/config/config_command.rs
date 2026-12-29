@@ -1,171 +1,133 @@
 use super::loader::{find_config_files, load_config};
 use super::schema::Config;
+use crate::cli::introspect::help_footer;
+use crate::error::{CliError, CliResult, ConfigError};
+use crate::problem::Problem;
+use crate::report::{Reporter, Severity, path_values, printable};
 use clap::Subcommand;
 use colored::Colorize;
+use serde_json::json;
 use std::fs;
-use std::io::Write;
+use std::io;
+use std::path::PathBuf;
 
 #[derive(Debug, Subcommand, Clone)]
 pub enum ConfigCommand {
     /// Initialize a new config file with defaults
+    #[command(after_help = help_footer("copy config init"))]
     Init {
         #[arg(short, long, help = "Overwrite existing config file")]
         force: bool,
+        #[arg(long, help = "show what would be written, and change nothing")]
+        dry_run: bool,
     },
     /// Show current config
+    #[command(after_help = help_footer("copy config show"))]
     Show,
     /// Show config file locations
+    #[command(after_help = help_footer("copy config path"))]
     Path,
 }
 
 impl ConfigCommand {
-    pub fn execute(&self) -> std::io::Result<()> {
+    /// Run the command and print its result.
+    ///
+    /// # Errors
+    /// The problem to report.
+    pub fn execute(&self, reporter: &Reporter) -> Result<(), Problem> {
+        colored::control::set_override(reporter.color_stdout());
+        if !matches!(self, Self::Path) {
+            reporter.refuse_print0()?;
+        }
+        let from_cli = |error| Problem::from_cli(&error, reporter.invocation());
         match self {
-            ConfigCommand::Init { force } => init_config(*force),
-            ConfigCommand::Show => show_config(),
-            ConfigCommand::Path => show_paths(),
-        }
-    }
-}
-
-fn init_config(force: bool) -> std::io::Result<()> {
-    // Get user config directory
-    let config_dir = dirs::config_dir()
-        .ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "Could not determine config directory",
-            )
-        })?
-        .join("copy");
-
-    let config_path = config_dir.join("copyconfig.toml");
-
-    // Check if config already exists
-    if config_path.exists() && !force {
-        eprintln!(
-            "{} Config file already exists at: {}",
-            "Error:".red().bold(),
-            config_path.display()
-        );
-        eprintln!("Use --force to overwrite");
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "Config file already exists",
-        ));
-    }
-
-    // Create config directory if it doesn't exist
-    fs::create_dir_all(&config_dir)?;
-
-    // Generate default config
-    let default_config = Config::default();
-    let toml_content = default_config
-        .to_toml_string()
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-
-    // Add comments to make it more user-friendly
-    let commented_content = add_comments_to_config(&toml_content);
-
-    // Write config file
-    let mut file = fs::File::create(&config_path)?;
-    file.write_all(commented_content.as_bytes())?;
-
-    println!(
-        "Created config file at: {}",
-        config_path.display().to_string().cyan()
-    );
-    Ok(())
-}
-
-fn show_config() -> std::io::Result<()> {
-    let config_files = find_config_files();
-
-    if config_files.is_empty() {
-        println!("{} No config files found", "Info:".yellow().bold());
-        println!("\nCreate one with: {}", "copy config init".green());
-        return Ok(());
-    }
-
-    // Load and merge configs
-    let merged_config = load_config().map_err(std::io::Error::other)?;
-
-    // Display the effective configuration
-    println!("{}", "Current Configuration:".bold().underline());
-    println!();
-
-    let toml_string = merged_config
-        .to_toml_string()
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-
-    // Pretty print with syntax highlighting
-    for line in toml_string.lines() {
-        if line.starts_with('[') {
-            println!("{}", line.bright_blue().bold());
-        } else if line.contains('=') {
-            let parts: Vec<&str> = line.splitn(2, '=').collect();
-            if parts.len() == 2 {
-                print!("{}", parts[0].green());
-                print!("{}", "=".white());
-                println!("{}", parts[1].yellow());
-            } else {
-                println!("{}", line);
+            Self::Init { force, dry_run } => {
+                let path = init_config(*force, *dry_run).map_err(from_cli)?;
+                if reporter.is_machine() {
+                    let path = path.to_string_lossy();
+                    return reporter.data(json!({ "path": path, "created": !dry_run }));
+                }
+                let verb = if *dry_run { "Would create" } else { "Created" };
+                let path = printable(&path).cyan();
+                reporter.text(&format!("{verb} config file at: {path}\n"));
             }
-        } else {
-            println!("{}", line.dimmed());
+            Self::Show => {
+                let files = find_config_files();
+                let config = load_config().map_err(|error| from_cli(error.into()))?;
+                if reporter.is_machine() {
+                    return reporter
+                        .data(json!({ "files": path_values(&files), "config": config }));
+                }
+                if files.is_empty() {
+                    let hint = Some("copy config init");
+                    reporter.message(Severity::Ok, "DEFAULTS", "no config file found", hint);
+                }
+                let toml = toml_text(&config).map_err(from_cli)?;
+                reporter.text(&highlighted(&toml));
+            }
+            Self::Path => {
+                let path = find_config_files().into_iter().next();
+                if reporter.is_machine() {
+                    let path = path.as_ref().map(|path| path.to_string_lossy());
+                    return reporter.data(json!({ "path": path }));
+                }
+                match path {
+                    Some(path) => reporter.path(&path),
+                    None => {
+                        let hint = Some("copy config init");
+                        reporter.message(Severity::Ok, "DEFAULTS", "no config file found", hint);
+                    }
+                }
+            }
         }
+        reporter.flush()
     }
-
-    Ok(())
 }
 
-fn show_paths() -> std::io::Result<()> {
-    use std::path::PathBuf;
-
-    println!("{}", "Effective Config File".bold().underline());
-    println!();
-
-    let mut effective: Option<PathBuf> = None;
-
-    //Project config
-    let project = PathBuf::from("./copyconfig.toml");
-    if project.exists() {
-        effective = Some(project);
+/// Write the default configuration for this user. Returns its path.
+fn init_config(force: bool, dry_run: bool) -> CliResult<PathBuf> {
+    let directory = dirs::config_dir()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home directory is known"))?
+        .join("copy");
+    let path = directory.join("copyconfig.toml");
+    let at_path = |error| CliError::File {
+        path: path.clone(),
+        error,
+    };
+    if path.symlink_metadata().is_ok() && !force {
+        return Err(at_path(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "the config file already exists, and `--force` was not given",
+        )));
     }
-
-    //User config
-    if effective.is_none()
-        && let Some(config_dir) = dirs::config_dir()
-    {
-        let user = config_dir.join("copy").join("copyconfig.toml");
-        if user.exists() {
-            effective = Some(user);
-        }
+    let content = add_comments_to_config(&toml_text(&Config::default())?);
+    if !dry_run {
+        fs::create_dir_all(&directory).map_err(at_path)?;
+        fs::write(&path, content).map_err(at_path)?;
     }
+    Ok(path)
+}
 
-    //System config (Unix)
-    #[cfg(unix)]
-    if effective.is_none() {
-        let system = PathBuf::from("/etc/copy/copyconfig.toml");
-        if system.exists() {
-            effective = Some(system);
-        }
+fn toml_text(config: &Config) -> CliResult<String> {
+    config
+        .to_toml_string()
+        .map_err(|error| CliError::Config(ConfigError::InvalidValue(error.to_string())))
+}
+
+fn highlighted(toml: &str) -> String {
+    let mut text = String::new();
+    for line in toml.lines() {
+        let line = if line.starts_with('[') {
+            line.bright_blue().bold().to_string()
+        } else if let Some((name, value)) = line.split_once('=') {
+            format!("{}={}", name.green(), value.yellow())
+        } else {
+            line.dimmed().to_string()
+        };
+        text.push_str(&line);
+        text.push('\n');
     }
-
-    match effective {
-        Some(path) => {
-            println!("{}", path.display().to_string().cyan());
-        }
-        None => {
-            println!("{}", "No config file found — using defaults".dimmed());
-        }
-    }
-
-    println!();
-    println!("{}", "Priority Order:".bold());
-    println!("  CLI flags > Project config > User config > System config > Defaults");
-
-    Ok(())
+    text
 }
 
 fn add_comments_to_config(toml: &str) -> String {

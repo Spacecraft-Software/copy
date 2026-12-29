@@ -1,7 +1,10 @@
+use crate::cli::introspect::{LONG_VERSION, help_footer};
+use crate::cli::output::OutputArgs;
 use crate::config::config_command::ConfigCommand;
 use crate::config::loader::{load_config, load_config_file};
 use crate::config::schema::Config;
 use crate::error::{CliError, CliResult};
+use crate::report::Reporter;
 use crate::utility::helper::parse_progress_bar;
 use crate::utility::overwrite::Overwrite;
 use crate::utility::progress_bar::ProgressOptions;
@@ -49,29 +52,30 @@ pub enum FollowSymlink {
 #[derive(Debug, Subcommand)]
 pub enum Commands {
     /// Manage configuration
+    #[command(after_help = help_footer("copy config"))]
     Config {
         #[command(subcommand)]
         command: ConfigCommand,
     },
-}
-
-/// Dedicated parser for the `config` subcommand.
-///
-/// Copy is the root action, so its positional `sources` are a greedy variadic
-/// that would otherwise swallow `config show` as two source paths. When the
-/// first argument is `config` we parse it through this grammar instead, which
-/// has no copy positionals to compete with the subcommand.
-#[derive(Parser, Debug)]
-#[command(name = "copy")]
-struct ConfigInvocation {
-    #[command(subcommand)]
-    command: Commands,
+    /// Print a JSON Schema of the commands, options and output
+    #[command(after_help = help_footer("copy schema"))]
+    Schema {
+        /// Only this command, such as `config init`
+        command: Vec<String>,
+    },
+    /// Print a short summary of what the program can do
+    #[command(after_help = help_footer("copy describe"))]
+    Describe,
 }
 
 #[derive(Parser, Debug)]
 #[command(
     name = "copy",
+    about = "Copy files and directories, asking before anything is overwritten",
     version = env!("CARGO_PKG_VERSION"),
+    long_version = LONG_VERSION,
+    after_help = help_footer("copy"),
+    disable_help_subcommand = true,
     args_conflicts_with_subcommands = true,
     subcommand_negates_reqs = true
 )]
@@ -115,8 +119,11 @@ pub struct CLIArgs {
     #[arg(long = "resume", help = "resume interrupted transfers")]
     pub resume: bool,
 
-    #[arg(short = 'v', long, help = "explain what is being done")]
-    pub verbose: bool,
+    #[arg(
+        long = "dry-run",
+        help = "show what would be done, including overwrites, and change nothing"
+    )]
+    pub dry_run: bool,
 
     #[arg(short = 'a', long, help = "same as -r --no-dereference --preserve=all")]
     pub archive: bool,
@@ -248,6 +255,9 @@ pub struct CLIArgs {
     #[arg(long, help = "Ignore all config files")]
     pub no_config: bool,
 
+    #[command(flatten)]
+    pub output: OutputArgs,
+
     #[command(subcommand)]
     pub command: Option<Commands>,
 }
@@ -257,7 +267,8 @@ pub struct CopyOptions {
     pub recursive: bool,
     pub parallel: usize,
     pub resume: bool,
-    pub verbose: bool,
+    /// Where results and messages go.
+    pub reporter: Reporter,
     pub update: bool,
     pub no_clobber: bool,
     pub force: bool,
@@ -284,7 +295,7 @@ impl CopyOptions {
             recursive: false,
             parallel: 4,
             resume: false,
-            verbose: false,
+            reporter: Reporter::default(),
             update: false,
             no_clobber: false,
             force: false,
@@ -309,7 +320,7 @@ impl CopyOptions {
             recursive: config.copy.recursive,
             parallel: config.copy.parallel,
             resume: config.copy.resume,
-            verbose: false,
+            reporter: Reporter::default(),
             update: false,
             no_clobber: false,
             force: config.copy.force,
@@ -337,7 +348,7 @@ impl From<&CLIArgs> for CopyOptions {
             recursive: cli.recursive,
             parallel: cli.parallel,
             resume: cli.resume,
-            verbose: cli.verbose,
+            reporter: Reporter::default(),
             update: cli.update,
             no_clobber: cli.no_clobber,
             force: cli.force,
@@ -364,66 +375,7 @@ impl From<&CLIArgs> for CopyOptions {
 }
 
 impl CLIArgs {
-    /// Parse command-line arguments.
-    ///
-    /// Copy is the root action (`copy <src> <dst>`); `config` is the only
-    /// subcommand. Because the copy path positional is a greedy variadic, it
-    /// would consume `config show` as two paths, so a leading `config` is
-    /// routed through [`ConfigInvocation`] instead. The `command` field is
-    /// still declared on `CLIArgs` so `--help` lists `config`.
-    pub fn parse() -> Self {
-        // args_os: paths are not required to be valid UTF-8.
-        let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
-        if argv.get(1).is_some_and(|arg| arg == "config") {
-            let ConfigInvocation { command } = <ConfigInvocation as clap::Parser>::parse_from(argv);
-            return Self::with_config(command);
-        }
-        <Self as clap::Parser>::parse_from(argv)
-    }
-
-    /// Build a config-mode invocation: copy fields take their defaults and the
-    /// parsed `config` subcommand is carried in `command` for `validate` to run.
-    fn with_config(command: Commands) -> Self {
-        Self {
-            paths: Vec::new(),
-            target_directory: None,
-            exclude: Vec::new(),
-            recursive: false,
-            parallel: 4,
-            resume: false,
-            verbose: false,
-            archive: false,
-            no_clobber: false,
-            update: false,
-            force: false,
-            interactive: false,
-            yes: false,
-            parents: false,
-            attributes_only: false,
-            remove_destination: false,
-            symbolic_link: None,
-            hard_link: false,
-            no_dereference: false,
-            dereference: false,
-            dereference_command_line: false,
-            preserve: None,
-            backup: None,
-            reflink: None,
-            config: None,
-            no_config: false,
-            command: Some(command),
-        }
-    }
-
     pub fn validate(self) -> CliResult<(Vec<PathBuf>, PathBuf, CopyOptions)> {
-        // Handle the config subcommand (exits the process when present).
-        if let Some(Commands::Config { command }) = &self.command {
-            command.execute().map_err(|e| {
-                CliError::Validation(format!("Failed to execute config command: {}", e))
-            })?;
-            std::process::exit(0);
-        }
-
         let config = load_config_if_needed(&self).map_err(CliError::Config)?;
 
         // Start with config or defaults
@@ -452,14 +404,14 @@ impl CLIArgs {
         let mut sources = self.paths;
         let destination = match self.target_directory {
             Some(target) => target,
-            None => {
-                if sources.len() < 2 {
-                    return Err(CliError::Validation(
+            None => match sources.pop() {
+                Some(last) if !sources.is_empty() => last,
+                _ => {
+                    return Err(CliError::MissingArgument(
                         "missing destination operand (or use -t/--target-directory)".to_string(),
                     ));
                 }
-                sources.pop().unwrap()
-            }
+            },
         };
 
         Ok((sources, destination, options))
@@ -489,9 +441,6 @@ fn apply_cli_overrides(options: &mut CopyOptions, copy_args: &CLIArgs) -> Result
     options.overwrite = Overwrite::from_flags(copy_args.yes, copy_args.interactive);
     if copy_args.resume {
         options.resume = true;
-    }
-    if copy_args.verbose {
-        options.verbose = true;
     }
     if copy_args.update {
         options.update = true;
@@ -581,7 +530,7 @@ fn validate_conflicts(options: &CopyOptions) -> Result<(), String> {
             return Err("--symbolic-link and --link cannot be used together".to_string());
         }
         if options.resume {
-            return Err("--symbolic-link and --continue cannot be used together".to_string());
+            return Err("--symbolic-link and --resume cannot be used together".to_string());
         }
         if options.attributes_only {
             return Err(
@@ -592,7 +541,7 @@ fn validate_conflicts(options: &CopyOptions) -> Result<(), String> {
 
     if options.hard_link {
         if options.resume {
-            return Err("--link and --continue cannot be used together".to_string());
+            return Err("--link and --resume cannot be used together".to_string());
         }
         if options.attributes_only {
             return Err("--link and --attributes-only cannot be used together".to_string());
@@ -640,7 +589,8 @@ mod tests {
             recursive: false,
             parallel: 4,
             resume: false,
-            verbose: false,
+            dry_run: false,
+            output: OutputArgs::default(),
             archive: false,
             no_clobber: false,
             update: false,
@@ -677,7 +627,8 @@ mod tests {
             recursive: false,
             parallel: 4,
             resume: true,
-            verbose: false,
+            dry_run: false,
+            output: OutputArgs::default(),
             archive: false,
             no_clobber: false,
             update: false,
@@ -703,7 +654,7 @@ mod tests {
 
         let result = args.validate();
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("continue"));
+        assert!(result.unwrap_err().to_string().contains("--resume"));
     }
 
     #[test]
@@ -714,7 +665,8 @@ mod tests {
             recursive: false,
             parallel: 4,
             resume: true,
-            verbose: false,
+            dry_run: false,
+            output: OutputArgs::default(),
             archive: false,
             no_clobber: false,
             update: false,
@@ -751,7 +703,8 @@ mod tests {
             recursive: false,
             parallel: 4,
             resume: false,
-            verbose: false,
+            dry_run: false,
+            output: OutputArgs::default(),
             archive: false,
             no_clobber: false,
             update: false,

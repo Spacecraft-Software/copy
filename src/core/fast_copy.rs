@@ -1,6 +1,6 @@
 use crate::cli::args::CopyOptions;
 use crate::error::{CopyError, CopyResult};
-use crate::utility::helper::create_with_mode;
+use crate::utility::helper::{create_with_mode, discard_incomplete};
 use indicatif::ProgressBar;
 use nix::fcntl::copy_file_range;
 use std::io;
@@ -30,7 +30,8 @@ pub fn fast_copy(
     let src_file = std::fs::File::open(source).map_err(|e| CopyError::CopyFailed {
         source: source.to_path_buf(),
         destination: destination.to_path_buf(),
-        reason: format!("Failed to open source file: {}", e),
+        kind: e.kind(),
+        reason: format!("failed to open source file: {}", e),
     })?;
     if options.remove_destination {
         let exists = std::fs::exists(destination).unwrap_or(false);
@@ -39,7 +40,8 @@ pub fn fast_copy(
             std::fs::remove_file(destination).map_err(|e| CopyError::CopyFailed {
                 source: source.to_path_buf(),
                 destination: destination.to_path_buf(),
-                reason: format!("Failed to remove destination: {}", e),
+                kind: e.kind(),
+                reason: format!("failed to remove destination: {}", e),
             })?;
         }
     }
@@ -49,12 +51,14 @@ pub fn fast_copy(
             std::fs::remove_file(destination).map_err(|e| CopyError::CopyFailed {
                 source: source.to_path_buf(),
                 destination: destination.to_path_buf(),
-                reason: format!("Failed to remove destination: {}", e),
+                kind: e.kind(),
+                reason: format!("failed to remove destination: {}", e),
             })?;
             create_with_mode(destination, file_mode).map_err(|e| CopyError::CopyFailed {
                 source: source.to_path_buf(),
                 destination: destination.to_path_buf(),
-                reason: format!("Failed to create destination: {}", e),
+                kind: e.kind(),
+                reason: format!("failed to create destination: {}", e),
             })?
         }
         Err(e) => return Err(CopyError::from(e)),
@@ -80,19 +84,7 @@ pub fn fast_copy(
     loop {
         if options.abort.load(Ordering::Relaxed) {
             drop(dest_file); // Close file
-            if let Err(e) = std::fs::remove_file(destination) {
-                eprintln!(
-                    "Could not remove incomplete file {}: {}",
-                    destination.display(),
-                    e
-                );
-            } else {
-                eprintln!("Cleaned up incomplete file: {}", destination.display());
-            }
-            return Err(CopyError::Io(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "Operation aborted by user",
-            )));
+            return Err(discard_incomplete(destination, &options.reporter));
         }
 
         // Don't bound the request by file_size: procfs/sysfs files report

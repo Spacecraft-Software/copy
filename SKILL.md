@@ -17,6 +17,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 | `move SOURCE... DEST` | Rename, or copy and then remove the source across file systems |
 | `copy -t DIR SOURCE...` | Same, with the destination first; `move` has it too |
 | `copy config show` | Print the active configuration |
+| `copy schema`, `move schema` | Describe every command, option and output field as JSON Schema |
 
 ## Overwriting
 
@@ -41,14 +42,36 @@ nothing.
   needs the `=`.
 - `--no-config` ignores the user's configuration files, for a predictable result.
 
+## Output
+
+An agent gets JSON without asking: the result on stdout, errors and messages on
+stderr. Elsewhere, add `--json`.
+
+- `--dry-run` lists every action and marks those with `"overwrites": true`. It
+  changes nothing. It does not predict denied permissions.
+- `-v` adds the list of actions to the result.
+- `--fields files,bytes_total` limits the result to those fields.
+- `--print0` prints exact destination paths for `xargs -0`.
+
+An error looks like this. `hint` is a command that is safe to run:
+
+```json
+{"error":{"code":"NOT_FOUND","exit_code":3,"message":"source `a` does not exist","hint":"ls -la .","timestamp":"2026-12-30T10:00:00Z","command":"copy a b"}}
+```
+
+To copy a file named `schema`, `describe` or `config`, write `./schema`.
+
 ## Exit codes
 
-| Code | Meaning |
-|---|---|
-| 0 | Everything was done, or skipped as asked |
-| 1 | Something failed, or the user declined to replace a file. Other files may have been copied |
-| 2 | Wrong usage, or `--yes` is needed. Nothing was changed |
-| 130 | Interrupted |
+| Code | Meaning | Do |
+|---|---|---|
+| 0 | Done, or skipped as asked | Go on |
+| 1 | Another failure, or the user declined to replace a file | Read the error |
+| 2 | Wrong usage, or `--yes` is needed. Nothing was changed | Fix the command |
+| 3 | A file or directory does not exist | Check the path |
+| 4 | Permission denied | Ask the user |
+| 5 | Conflict, such as copying a file onto itself | Choose another destination |
+| 130, 143 | Stopped by a signal | Use `copy --resume` to go on |
 
-Output is plain text; there is no JSON output yet. Read
-[COMPLIANCE.md](COMPLIANCE.md) for the known gaps.
+When several files are copied, the others are still copied after one fails; the
+error lists the failures. Read [COMPLIANCE.md](COMPLIANCE.md) for the known gaps.

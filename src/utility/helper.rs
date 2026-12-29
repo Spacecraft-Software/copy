@@ -3,14 +3,18 @@ use super::progress_bar::{ProgressBarStyle, ProgressOptions};
 use crate::cli::args::{BackupMode, CopyOptions, FollowSymlink, ReflinkMode, SymlinkMode};
 use crate::config::schema::Config;
 use crate::error::{CopyError, CopyResult};
+use crate::report::{Action, Record, Reporter, Severity};
 use crate::utility::preprocess::{FifoTask, HardlinkTask};
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// Refusal to replace a file by itself.
+pub const SAME_FILE: &str = "source and destination are the same file";
+
 pub fn create_directories(
     dirs: &[crate::utility::preprocess::DirectoryTask],
-    verbose: bool,
-) -> io::Result<()> {
+    reporter: &Reporter,
+) -> CopyResult<()> {
     let mut dirs: Vec<_> = dirs.iter().collect();
     dirs.sort_unstable_by_key(|d| d.destination.components().count());
     dirs.dedup_by_key(|d| &d.destination);
@@ -20,16 +24,44 @@ pub fn create_directories(
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                std::fs::create_dir_all(&dir.destination)?;
+                std::fs::create_dir_all(&dir.destination)
+                    .map_err(|e| CopyError::path(&dir.destination, e))?;
             }
-            Err(e) => return Err(e),
+            Err(e) => return Err(CopyError::path(&dir.destination, e)),
         }
-        // -v reports directories as GNU cp does: only the ones it created.
-        if verbose && let Some(src) = &dir.source {
-            println!("'{}' -> '{}'", src.display(), dir.destination.display());
-        }
+        // Like GNU cp, only the directories that were created are reported.
+        reporter.record(
+            &Record {
+                action: Action::CreateDirectory,
+                source: dir.source.as_deref(),
+                destination: &dir.destination,
+                bytes: None,
+                overwrites: false,
+            },
+            None,
+        );
     }
     Ok(())
+}
+
+/// Remove a file that an interrupted copy left incomplete.
+pub fn discard_incomplete(destination: &Path, reporter: &Reporter) -> CopyError {
+    let name = destination.display();
+    match std::fs::remove_file(destination) {
+        Ok(()) => reporter.message(
+            Severity::Ok,
+            "CLEANUP",
+            &format!("removed the incomplete file `{name}`"),
+            None,
+        ),
+        Err(error) => reporter.message(
+            Severity::Warn,
+            "CLEANUP",
+            &format!("the incomplete file `{name}` could not be removed: {error}"),
+            None,
+        ),
+    }
+    CopyError::interrupted()
 }
 
 /// True when both paths name the same directory entry (same parent
@@ -123,11 +155,7 @@ pub fn create_symlink(task: &SymlinkTask, options: &CopyOptions) -> io::Result<(
     if same_dir_entry(&task.source, &task.destination)
         || is_inode_of(&task.destination, &task.source)
     {
-        return Err(io::Error::other(format!(
-            "'{}' and '{}' are the same file",
-            task.source.display(),
-            task.destination.display()
-        )));
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, SAME_FILE));
     }
     if task.destination.is_symlink() || task.destination.try_exists().unwrap_or(false) {
         if options.attributes_only && !options.remove_destination {
@@ -193,25 +221,13 @@ pub fn create_hardlink(task: &HardlinkTask, options: &CopyOptions) -> CopyResult
     }
     if task.destination.try_exists()? {
         if options.force || options.remove_destination || options.resume {
-            if let Err(_e) = std::fs::remove_file(&task.destination) {
-                return Err(CopyError::HardlinkFailed {
-                    source: task.source.clone(),
-                    destination: task.destination.clone(),
-                });
-            }
+            std::fs::remove_file(&task.destination)?;
         } else {
             return Err(CopyError::FileExists(task.destination.clone()));
         }
     }
 
-    std::fs::hard_link(&task.source, &task.destination).map_err(|_e| {
-        CopyError::HardlinkFailed {
-            source: task.source.clone(),
-            destination: task.destination.clone(),
-        }
-    })?;
-
-    Ok(())
+    Ok(std::fs::hard_link(&task.source, &task.destination)?)
 }
 
 /// Recreate a named pipe at the destination (recursive copies only, like GNU cp -R).
@@ -230,11 +246,12 @@ pub fn create_fifo(task: &FifoTask) -> CopyResult<()> {
 
 #[cfg(not(unix))]
 pub fn create_fifo(task: &FifoTask) -> CopyResult<()> {
-    Err(CopyError::CopyFailed {
-        source: task.source.clone(),
-        destination: task.destination.clone(),
-        reason: "named pipes are not supported on this platform".to_string(),
-    })
+    Err(CopyError::refused(
+        &task.source,
+        &task.destination,
+        io::ErrorKind::Unsupported,
+        "named pipes are not supported on this platform",
+    ))
 }
 
 pub fn with_parents(dest: &Path, source: &Path) -> PathBuf {
