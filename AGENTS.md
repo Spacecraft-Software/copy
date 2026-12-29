@@ -42,7 +42,8 @@ green before handing work back.
 - Config precedence is defaults → system → user → project → CLI. Invalid discovered config files are errors, not ignored fallbacks. `--config PATH` means defaults → that file → CLI.
 - `CopyOptions::none()` and `CopyOptions::from_config()` must stay in sync when adding fields.
 - `preprocess.rs` decides whether each item becomes a file, symlink, hardlink, resume skip, or directory task. Do not duplicate that routing in execution.
-- Directory creation is sequential. Non-interactive file copies use a Rayon thread pool sized by `options.parallel`; `--interactive` is sequential.
+- Directory creation is sequential. File copies use a Rayon thread pool sized by `options.parallel`.
+- Existing files are replaced only with consent (`src/utility/overwrite.rs`). `copy` settles every question on the finished plan and `move` before its first rename, so a refusal (exit 2) changes nothing; `Settled::guard` then catches files that appear later. Every new way to replace a file must go through this. Only `--yes` skips the question; no config key may.
 - `copy_core()` tries hardlink preservation, reflink, Linux `copy_file_range`, then buffered fallback.
 - A failed file does not stop the others; failures are reported together, as GNU `cp` does. User SIGINT/SIGTERM sets `options.abort` and maps to exit code 130 in `main.rs`.
 - `README.md` and `README_CRATES.md` must stay in sync for user-facing behavior, install instructions, licensing, and release references.
@@ -74,6 +75,7 @@ green before handing work back.
 - CLI args and validation: `src/cli/args.rs`
 - Config schema and merge behavior: `src/config/schema.rs`, `src/config/loader.rs`
 - Copy planning: `src/utility/preprocess.rs`
+- Overwrite consent and prompts: `src/utility/overwrite.rs`, tested on a pseudo-terminal in `tests/overwrite.rs`
 - Copy execution and cancellation: `src/core/copy.rs`
 - Linux fast path: `src/core/fast_copy.rs`
 - Preservation logic: `src/utility/preserve.rs`
@@ -116,3 +118,9 @@ Only Claude Code acts on this section.
 
 None. Do not assume `copy mcp`, `copy schema`, or `copy describe` exists unless
 implementing CLI Standard work explicitly.
+
+### engram scope
+
+The engram scope for this project is `copy`, not the folder name `cpx`. Give the
+scope each time: `/engram-ingest copy`, `/engram-context copy`, or
+`--scope copy` on the command line.

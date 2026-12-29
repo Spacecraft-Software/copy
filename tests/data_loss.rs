@@ -19,6 +19,8 @@ fn run(binary: &str, dir: &Path, args: &[&str]) -> bool {
         .env("HOME", "/nonexistent")
         .env("XDG_CONFIG_HOME", "/nonexistent")
         .current_dir(dir)
+        // Agreeing to overwrite must not switch these refusals off.
+        .arg("--yes")
         .args(args)
         .output()
         .expect("binary runs")

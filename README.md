@@ -133,6 +133,11 @@ copy -r -p=all photos/ /backup/photos/
 
 ## Key Options
 
+`copy` and `move` never replace an existing file on their own. They ask first,
+and Enter means no. `--yes` skips the question; `-f`, `-b`, `-u` and config files
+do not. With no terminal, or under an agent or CI job, they stop with exit code 2
+before changing anything. Scripts that overwrite files need `--yes`.
+
 `-p`, `-s`, `-b` and `--reflink` take their optional value only with `=`, as in `-p=all`.
 
 ```
@@ -157,7 +162,8 @@ Copy Behavior:
   -n, --no-clobber         Never overwrite an existing file
       --resume             Resume interrupted transfers (checksum verified)
   -f, --force              Remove and retry if destination cannot be opened
-  -i, --interactive        Prompt before overwrite
+      --yes                Overwrite existing files without asking
+  -i, --interactive        Ask before each overwrite (the default); wins over --yes
       --parents            Use full source file name under DIRECTORY
       --attributes-only    Copy only attributes, not file data
       --remove-destination Remove destination file before copying
@@ -245,9 +251,10 @@ move old.txt new.txt
 move a.txt b.txt dest/
 move -t dest/ a.txt b.txt
 
-# Don't overwrite, prompt, or only move newer files
+# An existing destination is replaced only after you agree
+move src dst         # ask before overwriting
+move --yes src dst   # overwrite without asking
 move -n src dst      # never overwrite
-move -i src dst      # prompt before overwrite
 move -u src dst      # only if source is newer
 move -b src dst      # back up an existing destination
 
@@ -255,7 +262,7 @@ move -b src dst      # back up an existing destination
 move -e '*.log' -p project/ /mnt/backup/project/
 ```
 
-Key options: `-t/--target-directory`, `-i/--interactive`, `-f/--force`, `-n/--no-clobber`, `-u/--update`, `-b/--backup`, `-v/--verbose`, and on the cross-device fallback `-j`, `--reflink`, `-e/--exclude`, `-p/--preserve`. Run `move --help` for the full reference. Both `copy` and `move` are installed together by every install method above.
+Key options: `-t/--target-directory`, `--yes`, `-i/--interactive`, `-f/--force`, `-n/--no-clobber`, `-u/--update`, `-b/--backup`, `-v/--verbose`, and on the cross-device fallback `-j`, `--reflink`, `-e/--exclude`, `-p/--preserve`. Run `move --help` for the full reference. Both `copy` and `move` are installed together by every install method above.
 
 ## Performance
 

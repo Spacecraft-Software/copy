@@ -136,8 +136,8 @@ Control default copy behavior.
 parallel = 4              # Number of parallel copy operations
 recursive = false            # Copy directories recursively
 parents = false              # Use full source path under destination
-force = false                # Overwrite read-only destination files
-interactive = false          # Prompt before overwrite
+force = false                # Replace destination files that cannot be opened
+interactive = false          # No effect: copy always asks
 resume = false               # Resume interrupted transfers
 attributes_only = false      # Copy only attributes, not file data
 remove_destination = false   # Remove destination before copying
@@ -159,7 +159,8 @@ remove_destination = false   # Remove destination before copying
   - Removes read-only files before copying
 
 - **`interactive`**: Equivalent to `-i` flag
-  - Prompts before overwriting existing files
+  - No effect, because `copy` always asks before overwriting. No config key
+    turns the question off; only `--yes` on the command line does
 
 - **`resume`**: Equivalent to `--resume` flag
   - Skips files that already exist and are identical
@@ -495,10 +496,9 @@ mode = "auto"  # Fast snapshots on supporting filesystems
 
 ### 3. Production Deployment
 
-Interactive mode with careful preservation:
+Numbered backups with careful preservation:
 ```toml
 [copy]
-interactive = true
 force = false
 
 [preserve]

@@ -25,8 +25,7 @@ copy source.txt destination.txt
 # Copy to directory (destination filename matches source)
 copy source.txt /path/to/directory/
 
-# Copy with overwrite confirmation
-copy -i source.txt destination.txt
+# If destination.txt exists, copy asks before overwriting it
 ```
 
 ### Copy Multiple Files
@@ -43,11 +42,14 @@ copy *.txt /destination/
 
 ### Force Overwrite
 ```bash
-# Overwrite read-only files
-copy -f source.txt destination.txt
+# Overwrite without asking
+copy --yes source.txt destination.txt
+
+# Also replace read-only files
+copy --yes -f source.txt destination.txt
 
 # Remove destination before copying
-copy --remove-destination source.txt destination.txt
+copy --yes --remove-destination source.txt destination.txt
 ```
 
 ## Directory Operations
@@ -60,8 +62,8 @@ copy -r source_dir/ destination_dir/
 # Copy with specific parallel
 copy -r -j 8 source_dir/ destination_dir/
 
-# Interactive recursive copy
-copy -ri source_dir/ destination_dir/
+# Merge into an existing copy without asking about each file
+copy --yes -r source_dir/ destination_dir/
 ```
 
 ### Preserve Directory Structure
@@ -224,8 +226,8 @@ copy -r -b=numbered --resume updated_project/ production/
 
 ### Production Deployment with Backup
 ```bash
-# Safe deployment with interactive mode and backups
-copy -ri -b=numbered \
+# Safe deployment: asks before overwriting, and keeps backups
+copy -r -b=numbered \
   -e "*.log" \
   -e "tmp/*" \
   new_version/ /var/www/production/
@@ -549,7 +551,7 @@ copy -r -p=timestamps source/ dest/
 
 ### Safe Production Update
 ```bash
-copy -ri \
+copy -r \
   --resume \
   -b=numbered \
   -p=mode,timestamps \
@@ -560,8 +562,7 @@ copy -ri \
 ```
 
 **Explanation:**
-- `-r`: Recursive copy
-- `-i`: Interactive (confirm overwrites)
+- `-r`: Recursive copy; asks before each overwrite (add `--yes` to skip that)
 - `--resume`: Skip already-copied files
 - `-b=numbered`: Create numbered backups
 - `-p=mode,timestamps`: Preserve permissions and timestamps

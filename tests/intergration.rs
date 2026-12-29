@@ -162,6 +162,7 @@ fn test_update_skips_newer_destination() {
     let old = filetime::FileTime::from_unix_time(1_000_000_000, 0);
     filetime::set_file_mtime(source.path(), old).unwrap();
     copy()
+        .arg("--yes")
         .arg("-u")
         .arg(source.path())
         .arg(dest.path())
@@ -177,6 +178,7 @@ fn test_update_skips_newer_destination() {
     )
     .unwrap();
     copy()
+        .arg("--yes")
         .arg("-u")
         .arg(source.path())
         .arg(dest.path())
@@ -187,6 +189,7 @@ fn test_update_skips_newer_destination() {
     // missing destination -> copied
     let dest2 = temp.child("dest2.txt");
     copy()
+        .arg("--yes")
         .arg("-u")
         .arg(source.path())
         .arg(dest2.path())
@@ -284,6 +287,7 @@ fn test_copy_with_force_flag() {
     }
 
     copy()
+        .arg("--yes")
         .arg("-f")
         .arg(source.path())
         .arg(dest.path())
@@ -575,6 +579,7 @@ fn test_backup_simple() {
     dest.write_str("old content").unwrap();
 
     copy()
+        .arg("--yes")
         .arg("-b=simple")
         .arg(source.path())
         .arg(dest.path())
@@ -595,6 +600,7 @@ fn test_backup_numbered() {
     dest.write_str("version 0").unwrap();
 
     copy()
+        .arg("--yes")
         .arg("-b=numbered")
         .arg(source.path())
         .arg(dest.path())
@@ -606,6 +612,7 @@ fn test_backup_numbered() {
     source.write_str("version 2").unwrap();
 
     copy()
+        .arg("--yes")
         .arg("-b=numbered")
         .arg(source.path())
         .arg(dest.path())
@@ -626,6 +633,7 @@ fn test_backup_existing_mode() {
 
     // First backup with existing mode (no numbered backups exist)
     copy()
+        .arg("--yes")
         .arg("-b=existing")
         .arg(source.path())
         .arg(dest.path())
@@ -642,6 +650,7 @@ fn test_backup_existing_mode() {
 
     // Now it should use numbered
     copy()
+        .arg("--yes")
         .arg("-b=existing")
         .arg(source.path())
         .arg(dest.path())
@@ -1101,6 +1110,7 @@ fn test_remove_destination_flag() {
     dest.write_str("old").unwrap();
 
     copy()
+        .arg("--yes")
         .arg("--remove-destination")
         .arg(source.path())
         .arg(dest.path())
@@ -1273,6 +1283,7 @@ fn test_resume_with_size_mismatch() {
     dest_file.write_str("old").unwrap();
 
     copy()
+        .arg("--yes")
         .arg("--resume")
         .arg(source.path())
         .arg(dest_dir.path())
@@ -1570,6 +1581,7 @@ fn test_backup_failure_is_reported() {
     backup_dir.create_dir_all().unwrap();
 
     Command::new(cargo::cargo_bin!("copy"))
+        .arg("--yes")
         .arg("--backup=simple")
         .arg(source.path())
         .arg(dest.path())

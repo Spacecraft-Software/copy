@@ -122,7 +122,7 @@ fn no_clobber_leaves_the_destination_untouched() {
 }
 
 #[test]
-fn force_overwrites_the_destination() {
+fn yes_overwrites_the_destination() {
     let temp = assert_fs::TempDir::new().unwrap();
     let source = temp.child("a.txt");
     let dest = temp.child("b.txt");
@@ -130,49 +130,9 @@ fn force_overwrites_the_destination() {
     dest.write_str("old").unwrap();
 
     move_cmd()
-        .arg("-f")
+        .arg("--yes")
         .arg(source.path())
         .arg(dest.path())
-        .assert()
-        .success();
-
-    dest.assert("new");
-    source.assert(predicate::path::missing());
-}
-
-#[test]
-fn interactive_declined_keeps_the_destination() {
-    let temp = assert_fs::TempDir::new().unwrap();
-    let source = temp.child("a.txt");
-    let dest = temp.child("b.txt");
-    source.write_str("new").unwrap();
-    dest.write_str("old").unwrap();
-
-    move_cmd()
-        .arg("-i")
-        .arg(source.path())
-        .arg(dest.path())
-        .write_stdin("n\n")
-        .assert()
-        .success();
-
-    dest.assert("old");
-    source.assert(predicate::path::exists());
-}
-
-#[test]
-fn interactive_accepted_overwrites_the_destination() {
-    let temp = assert_fs::TempDir::new().unwrap();
-    let source = temp.child("a.txt");
-    let dest = temp.child("b.txt");
-    source.write_str("new").unwrap();
-    dest.write_str("old").unwrap();
-
-    move_cmd()
-        .arg("-i")
-        .arg(source.path())
-        .arg(dest.path())
-        .write_stdin("y\n")
         .assert()
         .success();
 
@@ -189,6 +149,7 @@ fn backup_preserves_the_old_destination() {
     dest.write_str("old").unwrap();
 
     move_cmd()
+        .arg("--yes")
         .arg("-b")
         .arg(source.path())
         .arg(dest.path())

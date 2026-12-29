@@ -1,6 +1,6 @@
 use copy::cli::move_args::MoveArgs;
 use copy::core::move_op::{move_multiple, move_path};
-use copy::error::CliError;
+use copy::error::{CliError, CopyError};
 use signal_hook::consts::signal::*;
 use signal_hook::iterator::Signals;
 use std::process;
@@ -55,9 +55,15 @@ fn main() {
                 "Already-moved files remain at their destination; sources of in-progress moves are left in place"
             );
             process::exit(130); // SIGINT
+        } else if let CopyError::OverwriteDeclined(_) = e {
+            // Silent like `copy`, but the status says that not all was moved.
+            process::exit(1);
+        } else if let CopyError::NeedsConsent(_) = e {
+            eprintln!("Error: {}", e);
+            process::exit(e.exit_code());
         } else {
             eprintln!("Error moving file: {}", e);
-            process::exit(1);
+            process::exit(e.exit_code());
         }
     }
 }

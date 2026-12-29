@@ -6,8 +6,9 @@ use crate::error::{CopyError, CopyResult};
 use crate::utility::backup::{create_backup, generate_backup_path};
 use crate::utility::helper::{
     create_directories, create_fifo, create_hardlink, create_symlink, process_umask,
-    prompt_overwrite, same_dir_entry, same_file, truncate_filename,
+    same_dir_entry, same_file, truncate_filename,
 };
+use crate::utility::overwrite::{Action, Settled, settle};
 use crate::utility::preprocess::{
     CopyPlan, preprocess_directory, preprocess_file, preprocess_multiple,
 };
@@ -118,6 +119,9 @@ fn execute_copy(plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
 }
 
 fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
+    // Every question comes before the first write.
+    let settled = settle(&mut plan, options)?;
+
     // Read the umask now, while single-threaded (see process_umask).
     process_umask();
 
@@ -144,6 +148,12 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
 
     if !plan.symlinks.is_empty() {
         for symlink_task in &plan.symlinks {
+            settled.guard(
+                &symlink_task.source,
+                &symlink_task.destination,
+                Action::Symlink,
+                options,
+            )?;
             create_symlink(symlink_task, options).map_err(|e| CopyError::CopyFailed {
                 source: symlink_task.source.clone(),
                 destination: symlink_task.destination.clone(),
@@ -156,15 +166,20 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
         if plan.total_symlinks > 0 {
             println!("Created {} symbolic links", plan.total_symlinks);
         }
-
-        if options.symbolic_link.is_some() {
-            return Ok(());
-        }
+    }
+    if options.symbolic_link.is_some() {
+        return settled.finish();
     }
 
     if !options.attributes_only {
         for fifo_task in &plan.fifos {
-            create_fifo(fifo_task, options)?;
+            settled.guard(
+                &fifo_task.source,
+                &fifo_task.destination,
+                Action::Fifo,
+                options,
+            )?;
+            create_fifo(fifo_task)?;
             if options.verbose {
                 log_verbose(None, &fifo_task.source, &fifo_task.destination);
             }
@@ -173,6 +188,12 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
 
     if options.hard_link {
         for hardlink_task in &plan.hardlinks {
+            settled.guard(
+                &hardlink_task.source,
+                &hardlink_task.destination,
+                Action::HardLink,
+                options,
+            )?;
             create_hardlink(hardlink_task, options)?;
             if options.verbose {
                 log_verbose(None, &hardlink_task.source, &hardlink_task.destination);
@@ -182,27 +203,42 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
         if plan.total_hardlinks > 0 {
             println!("Created {} hard links", plan.total_hardlinks);
         }
-        return Ok(());
+        return settled.finish();
     }
 
-    let (multi, overall_pb) =
-        if plan.total_files >= 1 && !options.interactive && !options.attributes_only {
-            let multi = MultiProgress::new();
-            let pb = multi.add(ProgressBar::new(plan.total_size));
-            options.progress_bar.apply(&pb, plan.total_files);
-            (Some(multi), Some(Arc::new(pb)))
-        } else {
-            (None, None)
-        };
+    let (multi, overall_pb) = if plan.total_files >= 1 && !options.attributes_only {
+        let multi = MultiProgress::new();
+        let pb = multi.add(ProgressBar::new(plan.total_size));
+        options.progress_bar.apply(&pb, plan.total_files);
+        (Some(multi), Some(Arc::new(pb)))
+    } else {
+        (None, None)
+    };
 
     let completed_files = Arc::new(AtomicUsize::new(0));
 
-    let mut declined = None;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(options.parallel)
+        .build()
+        .map_err(|e| CopyError::CopyFailed {
+            source: PathBuf::new(),
+            destination: PathBuf::new(),
+            reason: format!("Failed to create thread pool: {}", e),
+        })?;
 
-    // For interactive mode, process sequentially
-    if options.interactive {
-        for file_task in &plan.files {
-            match copy_core(
+    // Files are sorted largest-first; every worker pulls the next one from a
+    // shared counter (longest-processing-time-first scheduling). A plain
+    // par_iter would hand one worker a contiguous chunk of the largest files
+    // to copy sequentially while the others sit idle on the tail of small ones.
+    let next = AtomicUsize::new(0);
+    let per_thread_errors: Vec<Vec<(PathBuf, PathBuf, CopyError)>> = pool.broadcast(|_| {
+        let mut errors = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(file_task) = plan.files.get(i) else {
+                break;
+            };
+            if let Err(e) = copy_core(
                 &file_task.source,
                 &file_task.destination,
                 file_task.size,
@@ -212,103 +248,59 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
                 overall_pb.as_deref(),
                 &completed_files,
                 plan.total_files,
+                &settled,
                 options,
             ) {
-                Ok(()) => {}
-                Err(CopyError::OverwriteDeclined(path)) => declined = Some(path),
-                Err(e) => return Err(e),
+                errors.push((file_task.source.clone(), file_task.destination.clone(), e));
             }
         }
-    } else {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(options.parallel)
-            .build()
-            .map_err(|e| CopyError::CopyFailed {
-                source: PathBuf::new(),
-                destination: PathBuf::new(),
-                reason: format!("Failed to create thread pool: {}", e),
-            })?;
+        errors
+    });
 
-        // Files are sorted largest-first; every worker pulls the next one from a
-        // shared counter (longest-processing-time-first scheduling). A plain
-        // par_iter would hand one worker a contiguous chunk of the largest files
-        // to copy sequentially while the others sit idle on the tail of small ones.
-        let next = AtomicUsize::new(0);
-        let per_thread_errors: Vec<Vec<(PathBuf, PathBuf, CopyError)>> = pool.broadcast(|_| {
-            let mut errors = Vec::new();
-            loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(file_task) = plan.files.get(i) else {
-                    break;
-                };
-                if let Err(e) = copy_core(
-                    &file_task.source,
-                    &file_task.destination,
-                    file_task.size,
-                    file_task.mode,
-                    file_task.sparse,
-                    multi.as_ref(),
-                    overall_pb.as_deref(),
-                    &completed_files,
-                    plan.total_files,
-                    options,
-                ) {
-                    errors.push((file_task.source.clone(), file_task.destination.clone(), e));
-                }
+    let mut interrupted = false;
+    let mut errors: Vec<(PathBuf, PathBuf, CopyError)> = Vec::new();
+
+    for (source, dest, e) in per_thread_errors.into_iter().flatten() {
+        match e {
+            CopyError::Io(ref io_err) if io_err.kind() == io::ErrorKind::Interrupted => {
+                interrupted = true;
             }
-            errors
-        });
-
-        let mut interrupted = false;
-        let mut errors: Vec<(PathBuf, PathBuf, CopyError)> = Vec::new();
-
-        for (source, dest, e) in per_thread_errors.into_iter().flatten() {
-            match e {
-                CopyError::Io(ref io_err) if io_err.kind() == io::ErrorKind::Interrupted => {
-                    interrupted = true;
-                }
-                _ => {
-                    errors.push((source, dest, e));
-                }
+            _ => {
+                errors.push((source, dest, e));
             }
-        }
-
-        create_preserved_links(&plan, options)?;
-        preserve_directory_attrs(&plan, options)?;
-
-        if interrupted {
-            let completed = completed_files.load(Ordering::Relaxed);
-
-            eprintln!("\nCompleted:  {} files", completed);
-            eprintln!("Remaining:  {} files", plan.total_files - completed);
-
-            return Err(CopyError::Io(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "Operation interrupted by user",
-            )));
-        }
-
-        if !errors.is_empty() {
-            if let Some(pb) = overall_pb {
-                pb.abandon_with_message("Completed with errors");
-            }
-            eprintln!("\nFailed to copy {} file(s):", errors.len());
-            for (source, _dest, err) in errors.iter().take(3) {
-                eprintln!("  {} - {}", source.display(), err);
-            }
-            if errors.len() > 3 {
-                eprintln!("  ... and {} more", errors.len() - 5);
-            }
-            return Err(CopyError::Io(io::Error::other(format!(
-                "{} file(s) failed to copy",
-                errors.len()
-            ))));
         }
     }
 
-    if options.interactive {
-        create_preserved_links(&plan, options)?;
-        preserve_directory_attrs(&plan, options)?;
+    create_preserved_links(&plan, &settled, options)?;
+    preserve_directory_attrs(&plan, options)?;
+
+    if interrupted {
+        let completed = completed_files.load(Ordering::Relaxed);
+
+        eprintln!("\nCompleted:  {} files", completed);
+        eprintln!("Remaining:  {} files", plan.total_files - completed);
+
+        return Err(CopyError::Io(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "Operation interrupted by user",
+        )));
+    }
+
+    if !errors.is_empty() {
+        if let Some(pb) = overall_pb {
+            pb.abandon_with_message("Completed with errors");
+        }
+        eprintln!("\nFailed to copy {} file(s):", errors.len());
+        for (source, _dest, err) in errors.iter().take(3) {
+            eprintln!("  {} - {}", source.display(), err);
+        }
+        if errors.len() > 3 {
+            eprintln!("  ... and {} more", errors.len() - 3);
+        }
+        return Err(CopyError::Io(io::Error::other(format!(
+            "{} file(s) failed to copy",
+            errors.len()
+        ))));
     }
 
     if let Some(pb) = overall_pb {
@@ -321,10 +313,7 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
         }
     }
 
-    match declined {
-        Some(path) => Err(CopyError::OverwriteDeclined(path)),
-        None => Ok(()),
-    }
+    settled.finish()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -338,9 +327,11 @@ fn copy_core(
     overall_pb: Option<&ProgressBar>,
     completed_files: &AtomicUsize,
     total_files: usize,
+    settled: &Settled,
     options: &CopyOptions,
 ) -> CopyResult<()> {
     if options.attributes_only {
+        settled.guard(source, destination, Action::Write, options)?;
         if std::fs::symlink_metadata(destination).is_err() {
             // GNU cp creates an empty destination to carry the attributes.
             std::fs::File::create(destination)?;
@@ -353,8 +344,11 @@ fn copy_core(
     // it): the destination would be truncated before it is read. GNU cp
     // allows it only with --force --backup, where the backup becomes the source.
     // One lstat of the destination answers the common case (absent) and
-    // feeds the same-file and dangling-symlink checks below.
+    // feeds the consent, same-file and dangling-symlink checks below.
     let dest_lmeta = std::fs::symlink_metadata(destination).ok();
+    if dest_lmeta.is_some() {
+        settled.guard(source, destination, Action::Write, options)?;
+    }
     let mut is_same_file = dest_lmeta.is_some() && same_file(source, destination);
     if is_same_file && options.remove_destination && !same_dir_entry(source, destination) {
         // A symlink or hard link to the source can be removed without
@@ -382,13 +376,6 @@ fn copy_core(
                 destination.display()
             ),
         });
-    }
-
-    if options.interactive
-        && destination.try_exists().unwrap_or(false)
-        && !prompt_overwrite(destination)?
-    {
-        return Err(CopyError::OverwriteDeclined(destination.to_path_buf()));
     }
 
     if let Some(backup_mode) = options.backup
@@ -655,8 +642,13 @@ fn finish_file(
 
 /// --preserve=links: re-link files that were hard links of an already
 /// copied file. Runs after the copy phase so the link target exists.
-fn create_preserved_links(plan: &CopyPlan, options: &CopyOptions) -> CopyResult<()> {
+fn create_preserved_links(
+    plan: &CopyPlan,
+    settled: &Settled,
+    options: &CopyOptions,
+) -> CopyResult<()> {
     for task in &plan.preserved_links {
+        settled.guard(&task.source, &task.destination, Action::Relink, options)?;
         if task.destination.symlink_metadata().is_ok() {
             std::fs::remove_file(&task.destination)?;
         }
@@ -743,6 +735,7 @@ fn update_progress(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::utility::overwrite::Overwrite;
     use crate::utility::progress_bar::ProgressOptions;
     use std::fs;
     use std::sync::atomic::AtomicBool;
@@ -755,7 +748,7 @@ mod tests {
             update: false,
             no_clobber: false,
             force: false,
-            interactive: false,
+            overwrite: Overwrite::Allow,
             preserve: PreserveAttr::none(),
             backup: None,
             symbolic_link: None,

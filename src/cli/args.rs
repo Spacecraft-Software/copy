@@ -3,6 +3,7 @@ use crate::config::loader::{load_config, load_config_file};
 use crate::config::schema::Config;
 use crate::error::{CliError, CliResult};
 use crate::utility::helper::parse_progress_bar;
+use crate::utility::overwrite::Overwrite;
 use crate::utility::progress_bar::ProgressOptions;
 use crate::utility::{
     exclude::{ExcludePattern, ExcludeRules, build_exclude_rules, parse_exclude_pattern_list},
@@ -141,8 +142,15 @@ pub struct CLIArgs {
     )]
     pub force: bool,
 
-    #[arg(short = 'i', long, help = "prompt before overwrite")]
+    #[arg(
+        short = 'i',
+        long,
+        help = "ask before each overwrite (the default); wins over --yes"
+    )]
     pub interactive: bool,
+
+    #[arg(long, help = "overwrite existing files without asking")]
+    pub yes: bool,
 
     #[arg(long, help = "use full source file name under DIRECTORY")]
     pub parents: bool,
@@ -253,7 +261,9 @@ pub struct CopyOptions {
     pub update: bool,
     pub no_clobber: bool,
     pub force: bool,
-    pub interactive: bool,
+    /// Whether existing files may be replaced. Only the command line can
+    /// allow it; no config key does.
+    pub overwrite: Overwrite,
     pub parents: bool,
     pub preserve: PreserveAttr,
     pub attributes_only: bool,
@@ -278,7 +288,7 @@ impl CopyOptions {
             update: false,
             no_clobber: false,
             force: false,
-            interactive: false,
+            overwrite: Overwrite::default(),
             parents: false,
             preserve: PreserveAttr::none(),
             attributes_only: false,
@@ -303,7 +313,7 @@ impl CopyOptions {
             update: false,
             no_clobber: false,
             force: config.copy.force,
-            interactive: config.copy.interactive,
+            overwrite: Overwrite::default(),
             parents: config.copy.parents,
             preserve: PreserveAttr::from_string(&config.preserve.mode)
                 .unwrap_or_else(|_| PreserveAttr::default()),
@@ -331,7 +341,7 @@ impl From<&CLIArgs> for CopyOptions {
             update: cli.update,
             no_clobber: cli.no_clobber,
             force: cli.force,
-            interactive: cli.interactive,
+            overwrite: Overwrite::from_flags(cli.yes, cli.interactive),
             parents: cli.parents,
             preserve: match &cli.preserve {
                 None => PreserveAttr::none(),
@@ -387,6 +397,7 @@ impl CLIArgs {
             update: false,
             force: false,
             interactive: false,
+            yes: false,
             parents: false,
             attributes_only: false,
             remove_destination: false,
@@ -475,9 +486,7 @@ fn apply_cli_overrides(options: &mut CopyOptions, copy_args: &CLIArgs) -> Result
     if copy_args.force {
         options.force = true;
     }
-    if copy_args.interactive {
-        options.interactive = true;
-    }
+    options.overwrite = Overwrite::from_flags(copy_args.yes, copy_args.interactive);
     if copy_args.resume {
         options.resume = true;
     }
@@ -637,6 +646,7 @@ mod tests {
             update: false,
             force: false,
             interactive: false,
+            yes: false,
             parents: false,
             preserve: None,
             attributes_only: false,
@@ -673,6 +683,7 @@ mod tests {
             update: false,
             force: false,
             interactive: false,
+            yes: false,
             parents: false,
             preserve: None,
             attributes_only: false,
@@ -709,6 +720,7 @@ mod tests {
             update: false,
             force: false,
             interactive: false,
+            yes: false,
             parents: false,
             preserve: None,
             attributes_only: false,
@@ -745,6 +757,7 @@ mod tests {
             update: false,
             force: false,
             interactive: false,
+            yes: false,
             parents: false,
             preserve: None,
             attributes_only: false,

@@ -3,7 +3,7 @@ use super::helper::with_parents;
 use crate::cli::args::{CopyOptions, FollowSymlink, SymlinkMode};
 use crate::error::{CopyError, CopyResult};
 use jwalk::WalkDirGeneric;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -232,6 +232,25 @@ impl CopyPlan {
                 None => self.files.push(task),
             }
         }
+    }
+
+    /// Remove every task that would write to one of `destinations`.
+    pub fn drop_destinations(&mut self, destinations: &HashSet<PathBuf>) {
+        if destinations.is_empty() {
+            return;
+        }
+        self.files
+            .retain(|t| !destinations.contains(&t.destination));
+        self.symlinks
+            .retain(|t| !destinations.contains(&t.destination));
+        self.hardlinks
+            .retain(|t| !destinations.contains(&t.destination));
+        self.fifos
+            .retain(|t| !destinations.contains(&t.destination));
+        self.total_files = self.files.len();
+        self.total_size = self.files.iter().map(|t| t.size).sum();
+        self.total_symlinks = self.symlinks.len();
+        self.total_hardlinks = self.hardlinks.len();
     }
 
     pub fn mark_skipped(&mut self, size: u64) {
