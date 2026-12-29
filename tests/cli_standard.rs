@@ -386,6 +386,22 @@ fn no_hint_suggests_overwriting() {
 }
 
 #[test]
+fn directories_need_recursive_also_among_several_sources() {
+    for sources in [&["tree"][..], &["a", "tree"], &["tree", "second"]] {
+        let dir = fixture();
+        fs::create_dir(dir.path().join("second")).expect("mkdir");
+        fs::create_dir(dir.path().join("dst")).expect("mkdir");
+        let before = snapshot(dir.path());
+        let output = run("copy", &dir, &[sources, &["dst"]].concat());
+        assert_eq!(output.status.code(), Some(2), "{sources:?}");
+        assert!(err(&output).contains("`-r` was not given"), "{sources:?}");
+        assert_eq!(snapshot(dir.path()), before, "{sources:?}");
+        let output = run("copy", &dir, &[&["-r"], sources, &["dst"]].concat());
+        assert!(output.status.success(), "{sources:?}: {}", err(&output));
+    }
+}
+
+#[test]
 fn hints_that_repeat_the_command_are_dry_runs() {
     let cases: [&[&str]; 3] = [
         &["--yes", "tree", "new"],
