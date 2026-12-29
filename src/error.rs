@@ -1,7 +1,6 @@
-use crate::utility::overwrite::printable;
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
 pub enum CliError {
@@ -11,6 +10,13 @@ pub enum CliError {
     Exclude(ExcludeError),
     Preserve(PreserveError),
     Validation(String),
+    /// A required argument is absent.
+    MissingArgument(String),
+    /// A file the program itself uses, such as the configuration file.
+    File {
+        path: PathBuf,
+        error: io::Error,
+    },
     OperationCancelled,
     InvalidPath(PathBuf),
 }
@@ -19,6 +25,8 @@ pub enum CliError {
 pub enum ConfigError {
     Io(io::Error),
     Parse(toml::de::Error),
+    Read { path: PathBuf, error: io::Error },
+    Invalid { path: PathBuf, reason: String },
     InvalidValue(String),
 }
 
@@ -32,23 +40,26 @@ pub enum CopyError {
     CopyFailed {
         source: PathBuf,
         destination: PathBuf,
+        /// Decides the exit code.
+        kind: io::ErrorKind,
         reason: String,
     },
+    /// A system call failed on one path.
+    Path {
+        path: PathBuf,
+        error: io::Error,
+    },
+    /// A directory was given without `-r`.
+    NeedsRecursive(PathBuf),
+    /// More than one file failed, or one of several.
+    Several(Vec<CopyError>),
     ReflinkFailed {
         source: PathBuf,
         destination: PathBuf,
     },
-    HardlinkFailed {
-        source: PathBuf,
-        destination: PathBuf,
-    },
-    SymlinkFailed {
-        source: PathBuf,
-        destination: PathBuf,
-    },
     PreserveFailed(PreserveError),
-    /// The user answered "no" to an -i overwrite prompt; like GNU cp the
-    /// copy continues but the exit status becomes 1.
+    /// The user answered "no" to an overwrite prompt; like GNU cp the copy
+    /// continues but the exit status becomes 1.
     OverwriteDeclined(PathBuf),
     /// These files would be replaced and nobody can be asked. Reported before
     /// anything is changed.
@@ -56,11 +67,105 @@ pub enum CopyError {
 }
 
 impl CopyError {
-    /// Process exit status: 2 when the command line has to change, else 1.
-    pub fn exit_code(&self) -> i32 {
+    /// The error for a source that cannot be looked at.
+    pub fn source(path: &Path, error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::NotFound => Self::InvalidSource(path.to_path_buf()),
+            _ => Self::path(path, error),
+        }
+    }
+
+    pub fn path(path: &Path, error: io::Error) -> Self {
+        Self::Path {
+            path: path.to_path_buf(),
+            error,
+        }
+    }
+
+    /// A refusal to carry out one step.
+    pub fn refused(
+        source: &Path,
+        destination: &Path,
+        kind: io::ErrorKind,
+        reason: impl Into<String>,
+    ) -> Self {
+        Self::CopyFailed {
+            source: source.to_path_buf(),
+            destination: destination.to_path_buf(),
+            kind,
+            reason: reason.into(),
+        }
+    }
+
+    /// The result of `attempted` items of which `errors` failed. The only item
+    /// speaks for itself; otherwise the message has to say that others worked.
+    pub fn all(mut errors: Vec<Self>, attempted: usize) -> CopyResult<()> {
+        match errors.pop() {
+            None => Ok(()),
+            Some(only) if errors.is_empty() && attempted == 1 => Err(only),
+            Some(last) => {
+                errors.push(last);
+                Err(Self::Several(errors))
+            }
+        }
+    }
+
+    /// The user stopped the program.
+    pub fn interrupted() -> Self {
+        Self::Io(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "operation interrupted by the user",
+        ))
+    }
+
+    /// Name the files that a bare I/O error belongs to. Other errors have
+    /// their own paths already.
+    pub fn at(self, source: &Path, destination: &Path) -> Self {
+        let (kind, reason) = match self {
+            Self::Io(error) if error.kind() != io::ErrorKind::Interrupted => {
+                (error.kind(), error.to_string())
+            }
+            Self::PreserveFailed(error) => (error.kind(), error.to_string()),
+            other => return other,
+        };
+        Self::CopyFailed {
+            source: source.to_path_buf(),
+            destination: destination.to_path_buf(),
+            kind,
+            reason,
+        }
+    }
+
+    /// The source and destination the error is about; the same path twice when
+    /// it is about one.
+    pub fn paths(&self) -> Option<(&Path, &Path)> {
         match self {
-            CopyError::NeedsConsent(_) => 2,
-            _ => 1,
+            Self::CopyFailed {
+                source,
+                destination,
+                ..
+            }
+            | Self::ReflinkFailed {
+                source,
+                destination,
+            } => Some((source, destination)),
+            Self::FileExists(path)
+            | Self::PermissionDenied(path)
+            | Self::InvalidSource(path)
+            | Self::InvalidDestination(path)
+            | Self::NeedsRecursive(path)
+            | Self::Path { path, .. } => Some((path, path)),
+            _ => None,
+        }
+    }
+}
+
+impl PreserveError {
+    pub fn kind(&self) -> io::ErrorKind {
+        match self {
+            Self::Io(error) => error.kind(),
+            Self::UnsupportedAttribute(_) => io::ErrorKind::InvalidInput,
+            Self::FailedToPreserve { .. } => io::ErrorKind::Other,
         }
     }
 }
@@ -81,14 +186,15 @@ pub enum PreserveError {
 impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CliError::Io(e) => write!(f, "IO error: {}", e),
-            CliError::Config(e) => write!(f, "Configuration error: {}", e),
-            CliError::Copy(e) => write!(f, "Copy error: {}", e),
-            CliError::Exclude(e) => write!(f, "Exclude pattern error: {}", e),
-            CliError::Preserve(e) => write!(f, "Preserve attribute error: {}", e),
-            CliError::Validation(msg) => write!(f, "Validation error: {}", msg),
-            CliError::OperationCancelled => write!(f, "Operation cancelled"),
-            CliError::InvalidPath(path) => write!(f, "Invalid path: {}", path.display()),
+            CliError::Io(e) => write!(f, "{e}"),
+            CliError::Config(e) => write!(f, "configuration error: {e}"),
+            CliError::Copy(e) => write!(f, "{e}"),
+            CliError::Exclude(e) => write!(f, "{e}"),
+            CliError::Preserve(e) => write!(f, "{e}"),
+            CliError::Validation(msg) | CliError::MissingArgument(msg) => write!(f, "{msg}"),
+            CliError::File { path, error } => write!(f, "`{}`: {error}", path.display()),
+            CliError::OperationCancelled => write!(f, "operation canceled"),
+            CliError::InvalidPath(path) => write!(f, "invalid path `{}`", path.display()),
         }
     }
 }
@@ -96,92 +202,69 @@ impl fmt::Display for CliError {
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ConfigError::Io(e) => write!(f, "IO error: {}", e),
-            ConfigError::Parse(e) => write!(f, "Parse error: {}", e),
-            ConfigError::InvalidValue(msg) => write!(f, "Invalid config value: {}", msg),
+            ConfigError::Io(e) => write!(f, "{e}"),
+            ConfigError::Parse(e) => write!(f, "{}", e.message()),
+            ConfigError::Read { path, error } => write!(f, "`{}`: {error}", path.display()),
+            ConfigError::Invalid { path, reason } => write!(f, "`{}`: {reason}", path.display()),
+            ConfigError::InvalidValue(msg) => write!(f, "invalid value: {msg}"),
         }
     }
 }
 
 impl fmt::Display for CopyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let pair = |f: &mut fmt::Formatter<'_>, source: &Path, destination: &Path, what: &str| {
+            write!(
+                f,
+                "`{}` -> `{}`: {what}",
+                source.display(),
+                destination.display()
+            )
+        };
         match self {
-            CopyError::Io(e) => write!(f, "IO error: {}", e),
+            CopyError::Io(e) => write!(f, "{e}"),
             CopyError::OverwriteDeclined(path) => {
-                write!(f, "not overwriting '{}'", path.display())
+                write!(f, "not overwriting `{}`", path.display())
             }
-            CopyError::NeedsConsent(paths) => {
-                /// Enough to recognize the problem without flooding the screen.
-                const SHOWN: usize = 5;
-                writeln!(
-                    f,
-                    "{} existing file(s) would be overwritten; nothing was changed:",
-                    paths.len()
-                )?;
-                for path in paths.iter().take(SHOWN) {
-                    writeln!(f, "  {}", printable(path))?;
+            CopyError::NeedsConsent(paths) => write!(
+                f,
+                "{} would be overwritten, which needs `--yes` without `-i`; nothing was changed",
+                match paths.len() {
+                    1 => "1 existing file".to_string(),
+                    count => format!("{count} existing files"),
                 }
-                if paths.len() > SHOWN {
-                    writeln!(f, "  ... and {} more", paths.len() - SHOWN)?;
-                }
-                write!(
-                    f,
-                    "Hint: add --yes (without -i) to overwrite, or -n to keep existing files"
-                )
+            ),
+            CopyError::NeedsRecursive(path) => write!(
+                f,
+                "`{}` is a directory and `-r` was not given",
+                path.display()
+            ),
+            CopyError::Several(errors) => match errors.len() {
+                1 => write!(f, "1 item failed"),
+                count => write!(f, "{count} items failed"),
+            },
+            CopyError::Path { path, error } => write!(f, "`{}`: {error}", path.display()),
+            CopyError::FileExists(path) => write!(f, "`{}` already exists", path.display()),
+            CopyError::PermissionDenied(path) => {
+                write!(f, "`{}`: permission denied", path.display())
             }
-            CopyError::FileExists(path) => write!(f, "File already exists: {}", path.display()),
-            CopyError::PermissionDenied(path) => write!(f, "Permission denied: {}", path.display()),
-            CopyError::InvalidSource(path) => write!(f, "Invalid source path: {}", path.display()),
+            CopyError::InvalidSource(path) => {
+                write!(f, "source `{}` does not exist", path.display())
+            }
             CopyError::InvalidDestination(path) => {
-                write!(f, "Invalid destination path: {}", path.display())
+                write!(f, "destination `{}` does not exist", path.display())
             }
             CopyError::CopyFailed {
                 source,
                 destination,
                 reason,
-            } => {
-                write!(
-                    f,
-                    "Failed to copy '{}' to '{}': {}",
-                    source.display(),
-                    destination.display(),
-                    reason
-                )
-            }
+                ..
+            } => pair(f, source, destination, reason),
             CopyError::ReflinkFailed {
                 source,
                 destination,
-            } => {
-                write!(
-                    f,
-                    "Reflink failed from '{}' to '{}'",
-                    source.display(),
-                    destination.display()
-                )
-            }
-            CopyError::HardlinkFailed {
-                source,
-                destination,
-            } => {
-                write!(
-                    f,
-                    "Hardlink failed from '{}' to '{}'",
-                    source.display(),
-                    destination.display()
-                )
-            }
-            CopyError::SymlinkFailed {
-                source,
-                destination,
-            } => {
-                write!(
-                    f,
-                    "Symlink failed from '{}' to '{}'",
-                    source.display(),
-                    destination.display()
-                )
-            }
-            CopyError::PreserveFailed(e) => write!(f, "Preserve failed: {}", e),
+            } => pair(f, source, destination, "reflink failed"),
+            CopyError::PreserveFailed(e) => write!(f, "{e}"),
         }
     }
 }
@@ -190,9 +273,9 @@ impl fmt::Display for ExcludeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ExcludeError::InvalidPattern(pattern) => {
-                write!(f, "Invalid exclude pattern: {}", pattern)
+                write!(f, "invalid exclude pattern: {}", pattern)
             }
-            ExcludeError::PatternCompilation(e) => write!(f, "Pattern compilation error: {}", e),
+            ExcludeError::PatternCompilation(e) => write!(f, "invalid exclude pattern: {}", e),
         }
     }
 }
@@ -200,14 +283,14 @@ impl fmt::Display for ExcludeError {
 impl fmt::Display for PreserveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            PreserveError::Io(e) => write!(f, "IO error: {}", e),
+            PreserveError::Io(e) => write!(f, "{e}"),
             PreserveError::UnsupportedAttribute(attr) => {
-                write!(f, "Unsupported preserve attribute: {}", attr)
+                write!(f, "unsupported attribute: {}", attr)
             }
             PreserveError::FailedToPreserve { path, attribute } => {
                 write!(
                     f,
-                    "Failed to preserve '{}' for '{}'",
+                    "failed to preserve {} for `{}`",
                     attribute,
                     path.display()
                 )
@@ -312,11 +395,22 @@ impl CopyError {
             CopyError::PermissionDenied(_) => io::ErrorKind::PermissionDenied,
             CopyError::InvalidSource(_) => io::ErrorKind::NotFound,
             CopyError::InvalidDestination(_) => io::ErrorKind::NotFound,
-            CopyError::CopyFailed { .. } => io::ErrorKind::Other,
+            CopyError::CopyFailed { kind, .. } => *kind,
+            CopyError::Path { error, .. } => error.kind(),
+            CopyError::NeedsRecursive(_) => io::ErrorKind::InvalidInput,
+            // One exit code for all: the shared cause, if there is one. Never
+            // a usage error, which promises that nothing was changed.
+            CopyError::Several(errors) => match errors.split_first() {
+                Some((first, rest))
+                    if first.kind() != io::ErrorKind::InvalidInput
+                        && rest.iter().all(|e| e.kind() == first.kind()) =>
+                {
+                    first.kind()
+                }
+                _ => io::ErrorKind::Other,
+            },
             CopyError::ReflinkFailed { .. } => io::ErrorKind::Unsupported,
-            CopyError::HardlinkFailed { .. } => io::ErrorKind::Other,
-            CopyError::SymlinkFailed { .. } => io::ErrorKind::Other,
-            CopyError::PreserveFailed(_) => io::ErrorKind::Other,
+            CopyError::PreserveFailed(e) => e.kind(),
             CopyError::OverwriteDeclined(_) => io::ErrorKind::Other,
         }
     }

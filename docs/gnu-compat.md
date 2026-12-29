@@ -26,6 +26,7 @@ Current state (Linux, non-root): 49 pass, 10 expected failures, 9 skipped.
 | Test | Difference |
 |------|------------|
 | (all) | An existing file is replaced only after a yes at the prompt or with `--yes`. Without a terminal, or under an agent, the command exits with 2 and changes nothing. A declined `move` exits with 1. |
+| (all) | Failures have different exit codes: 2 for wrong usage, 3 for a missing file, 4 for a denied permission and 5 for a conflict. GNU cp exits with 1 for all of them. |
 | `link-heap.sh`, `link-preserve.sh`, `symlink-slash.sh` | `copy -r src dest` always creates `dest/src`, also when `dest` does not exist yet. GNU cp makes `dest` itself the copy in that case. This is documented copy behaviour ([#13](https://github.com/11happy/cpx/issues/13)); `copy -r src/. dest` copies the contents into `dest` like GNU. |
 | `perm.sh`, `preserve-mode.sh`, `existing-perm-dir.sh`, `acl.sh` | With the default configuration (`[preserve] mode = "default"`) copy preserves mode, ownership and timestamps of every copied file and directory, including ACLs and the modes of destinations that already existed. GNU cp only does that with `-p`/`-a`. Set `mode = "none"` in the config for GNU behaviour. |
 | `copy-i.sh` | Prompts need a terminal, so piped answers are not read. `-n` always wins over `-i`; GNU cp lets the last of the two on the command line win. |

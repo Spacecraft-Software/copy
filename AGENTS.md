@@ -39,28 +39,31 @@ date.
 - Optional SELinux feature build: `cargo build --features selinux-support` after installing libselinux development headers that provide `selinux/selinux.h`
 - Daily-drive install: always build and install the latest binary locally so the user can run `copy` from any directory — `cargo install --path . --locked` puts it on `PATH` at `~/.cargo/bin/copy`. Re-run after changes so the daily driver stays current.
 
+`.cargo/config.toml` empties `AI_AGENT`, `AGENT` and `CI` for `cargo test` and
+`cargo run`, so both print text also when an agent runs them.
+
 GitHub Actions is off in this fork, so nothing runs these for you. Run them all
 before handing work back.
 
 ## Architectural Invariants
 
-- The binary in `src/main.rs` is intentionally thin: parse args, validate, set the signal abort flag, then dispatch to `copy()` or `multiple_copy()`.
+- `src/main.rs` and `src/bin/move.rs` only call `cli::run::main`. Everything around the work of both programs is there: parsing, signals, output and the exit code.
 - Copying is a two-phase pipeline: build a complete `CopyPlan` in `utility/preprocess.rs`, then execute it in `core/copy.rs`.
-- `copy` is the root action. `config` is the only subcommand and is special-cased in `CLIArgs::parse()` because greedy source positionals would otherwise swallow `copy config show`.
+- `copy` is the root action. `config`, `schema` and `describe` are commands only as the first word, after nothing but output options (`leading_command` in `src/cli/run.rs`); anywhere else they are file names. Greedy source positionals would otherwise swallow `copy config show`.
 - Config precedence is defaults → system → user → project → CLI. Invalid discovered config files are errors, not ignored fallbacks. `--config PATH` means defaults → that file → CLI.
 - `CopyOptions::none()` and `CopyOptions::from_config()` must stay in sync when adding fields.
 - `preprocess.rs` decides whether each item becomes a file, symlink, hardlink, resume skip, or directory task. Do not duplicate that routing in execution.
 - Directory creation is sequential. File copies use a Rayon thread pool sized by `options.parallel`.
 - Existing files are replaced only with consent (`src/utility/overwrite.rs`). `copy` settles every question on the finished plan and `move` before its first rename, so a refusal (exit 2) changes nothing; `Settled::guard` then catches files that appear later. Every new way to replace a file must go through this. Only `--yes` skips the question; no config key may.
 - `copy_core()` tries hardlink preservation, reflink, Linux `copy_file_range`, then buffered fallback.
-- A failed file does not stop the others; failures are reported together, as GNU `cp` does. User SIGINT/SIGTERM sets `options.abort` and maps to exit code 130 in `main.rs`.
+- A failed file does not stop the others; failures are reported together, as GNU `cp` does. User SIGINT/SIGTERM sets `options.abort` and maps to exit code 130 or 143 in `src/cli/run.rs`.
 - `README.md` and `README_CRATES.md` must stay in sync for user-facing behavior, install instructions, licensing, and release references.
 - `move` (`src/bin/move.rs`, `src/core/move_op.rs`, `src/cli/move_args.rs`) is a thin second binary over the same library. It tries `std::fs::rename` first and falls back to `copy()` + source removal on `EXDEV` (cross-device) or when `--exclude` must leave part of a directory behind. The fallback stages the copy on the destination filesystem, verifies it, and renames it into place; never remove an existing target beforehand, and never delete the source unless the copy succeeded. `tests/data_loss.rs` holds every case that once destroyed data.
 
 ## Forbidden Patterns
 
 - Do not ignore filesystem errors in production copy paths. Backup creation, destination removal, xattr preservation, and destination creation failures must propagate.
-- Do not print progress, logs, or diagnostics to stdout when stdout is data. Current code is not fully CLI-Standard-compliant yet; do not make this worse.
+- Do not use `println!` or `eprintln!`. All output goes through `Reporter` (`src/report.rs`), which knows the format, the color and the severity floor. stdout carries only data and the `-v` lines.
 - Do not add `unwrap()` or `expect()` in production paths for user input, filesystem state, config parsing, or CLI parsing.
 - Do not make `selinux-support` a default feature; it requires system headers.
 - Do not rename `tests/intergration.rs`; the misspelling is part of existing command/docs references.
@@ -88,6 +91,10 @@ before handing work back.
 - Linux fast path: `src/core/fast_copy.rs`
 - Preservation logic: `src/utility/preserve.rs`
 - Error types: `src/error.rs`
+- Error codes, exit codes and hints: `src/problem.rs`. A hint is a command that is safe to run, and never suggests `--yes`
+- Output formats and messages: `src/report.rs`; the options for them: `src/cli/output.rs`
+- `schema`, `describe` and the examples in `--help`: `src/cli/introspect.rs`. A new command needs an entry in `FACTS`; a new output field belongs in its schema there
+- Tests of output, exit codes and schemas: `tests/cli_standard.rs`
 - Integration tests: `tests/intergration.rs`
 - Standalone GNU compatibility scripts: `tests/gnu/`
 - Move binary, engine, and CLI: `src/bin/move.rs`, `src/core/move_op.rs`, `src/cli/move_args.rs`
@@ -103,8 +110,8 @@ a follow-up commit.
 
 ## Standards Compliance
 
-This project is moving toward the Spacecraft Software CLI Standard but still has
-legacy `cp`-compatible behavior. The `spacecraft-cli-standard` and
+This project follows the Spacecraft Software CLI Standard, except for the
+`cp`-compatible behavior and the gaps listed in `COMPLIANCE.md`. The `spacecraft-cli-standard` and
 `spacecraft-agentic-cli` skills are authoritative for new CLI surface design;
 this file records project-specific invariants and current exceptions only.
 
@@ -124,8 +131,7 @@ Only Claude Code acts on this section.
 
 ### MCP servers expected
 
-None. Do not assume `copy mcp`, `copy schema`, or `copy describe` exists unless
-implementing CLI Standard work explicitly.
+None. There is no `copy mcp`.
 
 ### engram scope
 

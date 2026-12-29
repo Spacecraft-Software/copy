@@ -3,18 +3,20 @@ use crate::cli::args::{BackupMode, CopyOptions, FollowSymlink};
 use crate::core::fast_copy::{FastCopy, fast_copy};
 
 use crate::error::{CopyError, CopyResult};
+use crate::report::{Action, Record, Reporter, Severity};
 use crate::utility::backup::{create_backup, generate_backup_path};
 use crate::utility::helper::{
-    create_directories, create_fifo, create_hardlink, create_symlink, process_umask,
-    same_dir_entry, same_file, truncate_filename,
+    SAME_FILE, create_directories, create_fifo, create_hardlink, create_symlink,
+    discard_incomplete, process_umask, same_dir_entry, same_file, truncate_filename,
 };
-use crate::utility::overwrite::{Action, Settled, settle};
+use crate::utility::overwrite::{Action as Effect, Settled, announce, occupied, settle};
 use crate::utility::preprocess::{
     CopyPlan, preprocess_directory, preprocess_file, preprocess_multiple,
 };
 use crate::utility::preserve::{self, PreserveAttr};
 use crate::utility::progress_bar::ProgressBarStyle;
-use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
+use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
+use std::collections::HashSet;
 use std::io::{self, Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -22,36 +24,26 @@ use std::{path::Path, path::PathBuf};
 
 pub fn copy(source: &Path, destination: &Path, options: &CopyOptions) -> CopyResult<()> {
     let source_metadata = match options.follow_symlink {
-        FollowSymlink::Dereference | FollowSymlink::CommandLineSymlink => std::fs::metadata(source)
-            .map_err(|_e| CopyError::InvalidSource(source.to_path_buf()))?,
-        FollowSymlink::NoDereference => std::fs::symlink_metadata(source)
-            .map_err(|_e| CopyError::InvalidSource(source.to_path_buf()))?,
-    };
+        FollowSymlink::Dereference | FollowSymlink::CommandLineSymlink => std::fs::metadata(source),
+        FollowSymlink::NoDereference => std::fs::symlink_metadata(source),
+    }
+    .map_err(|e| CopyError::source(source, e))?;
     let source_root = source.parent().unwrap_or(source);
     let destination_metadata = std::fs::metadata(destination).ok();
 
     let plan = if source_metadata.is_dir() {
         if !options.recursive {
-            return Err(CopyError::CopyFailed {
-                source: source.to_path_buf(),
-                destination: destination.to_path_buf(),
-                reason: "'src' is a directory (not copied, use -r to copy recursively)".to_string(),
-            });
+            return Err(CopyError::NeedsRecursive(source.to_path_buf()));
         }
-
-        if let Some(dest_meta) = destination_metadata
-            && dest_meta.is_file()
-        {
-            return Err(CopyError::InvalidDestination(destination.to_path_buf()));
+        if destination_metadata.is_some_and(|found| found.is_file()) {
+            return Err(CopyError::refused(
+                source,
+                destination,
+                io::ErrorKind::NotADirectory,
+                "cannot replace a file with a directory",
+            ));
         }
-
-        preprocess_directory(source, source_root, destination, options).map_err(|e| {
-            CopyError::CopyFailed {
-                source: source.to_path_buf(),
-                destination: destination.to_path_buf(),
-                reason: e.to_string(),
-            }
-        })?
+        preprocess_directory(source, source_root, destination, options)
     } else {
         preprocess_file(
             source,
@@ -61,16 +53,8 @@ pub fn copy(source: &Path, destination: &Path, options: &CopyOptions) -> CopyRes
             source_metadata,
             destination_metadata,
         )
-        .map_err(|e| CopyError::CopyFailed {
-            source: source.to_path_buf(),
-            destination: destination.to_path_buf(),
-            reason: e.to_string(),
-        })?
-    };
-
-    if plan.skipped_files > 0 {
-        eprintln!("Skipping {} files that already exist", plan.skipped_files);
     }
+    .map_err(|e| e.at(source, destination))?;
 
     execute_copy(plan, options)
 }
@@ -80,47 +64,147 @@ pub fn multiple_copy(
     destination: PathBuf,
     options: &CopyOptions,
 ) -> CopyResult<()> {
-    let plan = preprocess_multiple(&sources, &destination, options).map_err(|e| {
-        CopyError::CopyFailed {
-            source: sources[0].clone(),
-            destination: destination.clone(),
-            reason: e.to_string(),
-        }
-    })?;
-    if plan.skipped_files > 0 {
-        eprintln!("Skipping {} files that already exist", plan.skipped_files);
-    }
+    let plan = preprocess_multiple(&sources, &destination, options)?;
     execute_copy(plan, options)
 }
 
 /// Files at least this large get their own progress bar under the overall one.
 const PER_FILE_BAR_MIN: u64 = 64 * 1024 * 1024;
 
-/// `-v`: print one `'src' -> 'dst'` line, routed through the progress
-/// display when one is active so the bar is not garbled.
-fn log_verbose(multi: Option<&MultiProgress>, source: &Path, destination: &Path) {
-    let line = format!("'{}' -> '{}'", source.display(), destination.display());
-    match multi {
-        Some(m) => m.suspend(|| println!("{}", line)),
-        None => println!("{}", line),
-    }
+/// Report a finished step that is not a file copy.
+fn report(options: &CopyOptions, action: Action, from: &Path, to: &Path, overwrites: bool) {
+    options.reporter.record(
+        &Record {
+            action,
+            source: Some(from),
+            destination: to,
+            bytes: None,
+            overwrites,
+        },
+        None,
+    );
 }
 
 fn execute_copy(plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
-    let left_out = plan.special_files.len();
+    if plan.skipped_files > 0 {
+        let message = match plan.skipped_files {
+            1 => "skipping 1 file that is already copied".to_string(),
+            count => format!("skipping {count} files that are already copied"),
+        };
+        options
+            .reporter
+            .message(Severity::Ok, "ALREADY_COPIED", &message, None);
+        options.reporter.skipped(plan.skipped_files);
+    }
+    if options.reporter.is_dry_run() {
+        return preview(plan, options);
+    }
+    let special_files = plan.special_files.clone();
     run_plan(plan, options)?;
     // Copying the rest is useful, but exit status 0 would claim a full copy.
-    if left_out > 0 {
-        return Err(CopyError::Io(io::Error::other(format!(
-            "{left_out} special file(s) were not copied"
-        ))));
+    let left_out = special_files.iter().map(|path| {
+        CopyError::path(
+            path,
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                "sockets and device nodes are not copied",
+            ),
+        )
+    });
+    CopyError::all(left_out.collect(), usize::MAX)
+}
+
+/// `--dry-run`: report every step of `plan` without carrying it out.
+fn preview(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
+    let reporter = &options.reporter;
+    let mut occupied: HashSet<PathBuf> = occupied(&plan, options).into_iter().collect();
+    if options.no_clobber {
+        plan.kept_files += occupied.len();
+        plan.drop_destinations(&occupied);
+        occupied.clear();
+    }
+    reporter.skipped(plan.kept_files);
+    announce(occupied.len(), options.overwrite, reporter);
+    if options.preserve.links {
+        plan.link_duplicate_inodes();
+    }
+
+    if !options.attributes_only {
+        let mut directories: Vec<_> = plan.directories.iter().collect();
+        directories.sort_by_key(|task| task.destination.components().count());
+        directories.dedup_by_key(|task| &task.destination);
+        for task in directories {
+            if task.destination.symlink_metadata().is_err() {
+                reporter.record(
+                    &Record {
+                        action: Action::CreateDirectory,
+                        source: task.source.as_deref(),
+                        destination: &task.destination,
+                        bytes: None,
+                        overwrites: false,
+                    },
+                    None,
+                );
+            }
+        }
+    }
+    let show = |action, from: &Path, to: &Path| {
+        report(options, action, from, to, occupied.contains(to));
+    };
+    for task in &plan.symlinks {
+        show(Action::Symlink, &task.source, &task.destination);
+    }
+    if !options.attributes_only {
+        for task in &plan.fifos {
+            show(Action::CreateFifo, &task.source, &task.destination);
+        }
+    }
+    for task in &plan.hardlinks {
+        show(Action::HardLink, &task.source, &task.destination);
+    }
+    for task in &plan.files {
+        if options.attributes_only {
+            show(Action::CopyAttributes, &task.source, &task.destination);
+            continue;
+        }
+        refuse_same_file(&task.source, &task.destination, options)?;
+        reporter.record(
+            &Record {
+                action: Action::Copy,
+                source: Some(&task.source),
+                destination: &task.destination,
+                bytes: Some(task.size),
+                overwrites: occupied.contains(&task.destination),
+            },
+            None,
+        );
+    }
+    for task in &plan.preserved_links {
+        show(Action::HardLink, &task.source, &task.destination);
     }
     Ok(())
 }
 
+/// Refuse what `copy_core` would refuse, for a dry run: a file copied onto
+/// itself, unless an option removes or backs up the destination first.
+fn refuse_same_file(source: &Path, destination: &Path, options: &CopyOptions) -> CopyResult<()> {
+    let is_removed = options.remove_destination && !same_dir_entry(source, destination);
+    let is_backed_up = options.force && options.backup.is_some_and(|mode| mode != BackupMode::None);
+    if is_removed || is_backed_up || !same_file(source, destination) {
+        return Ok(());
+    }
+    Err(same_file_error(source, destination))
+}
+
+fn same_file_error(source: &Path, destination: &Path) -> CopyError {
+    CopyError::refused(source, destination, io::ErrorKind::AlreadyExists, SAME_FILE)
+}
+
 fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
+    let reporter = &options.reporter;
     // Every question comes before the first write.
     let settled = settle(&mut plan, options)?;
+    reporter.skipped(plan.kept_files);
 
     // Read the umask now, while single-threaded (see process_umask).
     process_umask();
@@ -130,41 +214,39 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
     }
 
     if !options.attributes_only {
-        create_directories(&plan.directories, options.verbose)?;
+        create_directories(&plan.directories, reporter)?;
     } else {
         for dir_task in &plan.directories {
             if let Some(src) = &dir_task.source
                 && std::fs::symlink_metadata(&dir_task.destination).is_ok()
             {
                 preserve::apply_preserve_attrs(src, &dir_task.destination, options.preserve)
-                    .map_err(|e| CopyError::CopyFailed {
-                        source: src.clone(),
-                        destination: dir_task.destination.clone(),
-                        reason: e.to_string(),
-                    })?;
+                    .map_err(|e| CopyError::from(e).at(src, &dir_task.destination))?;
             }
         }
     }
 
     if !plan.symlinks.is_empty() {
         for symlink_task in &plan.symlinks {
-            settled.guard(
+            let overwrites = settled.guard(
                 &symlink_task.source,
                 &symlink_task.destination,
-                Action::Symlink,
+                Effect::Symlink,
                 options,
             )?;
-            create_symlink(symlink_task, options).map_err(|e| CopyError::CopyFailed {
-                source: symlink_task.source.clone(),
-                destination: symlink_task.destination.clone(),
-                reason: e.to_string(),
+            create_symlink(symlink_task, options).map_err(|e| {
+                CopyError::from(e).at(&symlink_task.source, &symlink_task.destination)
             })?;
-            if options.verbose {
-                log_verbose(None, &symlink_task.source, &symlink_task.destination);
-            }
+            report(
+                options,
+                Action::Symlink,
+                &symlink_task.source,
+                &symlink_task.destination,
+                overwrites,
+            );
         }
         if plan.total_symlinks > 0 {
-            println!("Created {} symbolic links", plan.total_symlinks);
+            links_created(reporter, plan.total_symlinks, "symbolic");
         }
     }
     if options.symbolic_link.is_some() {
@@ -173,41 +255,54 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
 
     if !options.attributes_only {
         for fifo_task in &plan.fifos {
-            settled.guard(
+            let overwrites = settled.guard(
                 &fifo_task.source,
                 &fifo_task.destination,
-                Action::Fifo,
+                Effect::Fifo,
                 options,
             )?;
-            create_fifo(fifo_task)?;
-            if options.verbose {
-                log_verbose(None, &fifo_task.source, &fifo_task.destination);
-            }
+            create_fifo(fifo_task).map_err(|e| e.at(&fifo_task.source, &fifo_task.destination))?;
+            report(
+                options,
+                Action::CreateFifo,
+                &fifo_task.source,
+                &fifo_task.destination,
+                overwrites,
+            );
         }
     }
 
     if options.hard_link {
         for hardlink_task in &plan.hardlinks {
-            settled.guard(
+            let overwrites = settled.guard(
                 &hardlink_task.source,
                 &hardlink_task.destination,
-                Action::HardLink,
+                Effect::HardLink,
                 options,
             )?;
-            create_hardlink(hardlink_task, options)?;
-            if options.verbose {
-                log_verbose(None, &hardlink_task.source, &hardlink_task.destination);
-            }
+            create_hardlink(hardlink_task, options)
+                .map_err(|e| e.at(&hardlink_task.source, &hardlink_task.destination))?;
+            report(
+                options,
+                Action::HardLink,
+                &hardlink_task.source,
+                &hardlink_task.destination,
+                overwrites,
+            );
         }
 
         if plan.total_hardlinks > 0 {
-            println!("Created {} hard links", plan.total_hardlinks);
+            links_created(reporter, plan.total_hardlinks, "hard");
         }
         return settled.finish();
     }
 
     let (multi, overall_pb) = if plan.total_files >= 1 && !options.attributes_only {
-        let multi = MultiProgress::new();
+        let multi = if reporter.draws_progress() {
+            MultiProgress::new()
+        } else {
+            MultiProgress::with_draw_target(ProgressDrawTarget::hidden())
+        };
         let pb = multi.add(ProgressBar::new(plan.total_size));
         options.progress_bar.apply(&pb, plan.total_files);
         (Some(multi), Some(Arc::new(pb)))
@@ -220,10 +315,10 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(options.parallel)
         .build()
-        .map_err(|e| CopyError::CopyFailed {
-            source: PathBuf::new(),
-            destination: PathBuf::new(),
-            reason: format!("Failed to create thread pool: {}", e),
+        .map_err(|e| {
+            CopyError::Io(io::Error::other(format!(
+                "failed to create the thread pool: {e}"
+            )))
         })?;
 
     // Files are sorted largest-first; every worker pulls the next one from a
@@ -231,76 +326,74 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
     // par_iter would hand one worker a contiguous chunk of the largest files
     // to copy sequentially while the others sit idle on the tail of small ones.
     let next = AtomicUsize::new(0);
-    let per_thread_errors: Vec<Vec<(PathBuf, PathBuf, CopyError)>> = pool.broadcast(|_| {
+    let per_thread_errors: Vec<Vec<CopyError>> = pool.broadcast(|_| {
         let mut errors = Vec::new();
         loop {
             let i = next.fetch_add(1, Ordering::Relaxed);
-            let Some(file_task) = plan.files.get(i) else {
+            let Some(task) = plan.files.get(i) else {
                 break;
             };
-            if let Err(e) = copy_core(
-                &file_task.source,
-                &file_task.destination,
-                file_task.size,
-                file_task.mode,
-                file_task.sparse,
+            let result = copy_core(
+                &task.source,
+                &task.destination,
+                task.size,
+                task.mode,
+                task.sparse,
                 multi.as_ref(),
                 overall_pb.as_deref(),
                 &completed_files,
                 plan.total_files,
                 &settled,
                 options,
-            ) {
-                errors.push((file_task.source.clone(), file_task.destination.clone(), e));
+            );
+            match result {
+                Ok(overwrites) => reporter.record(
+                    &Record {
+                        action: if options.attributes_only {
+                            Action::CopyAttributes
+                        } else {
+                            Action::Copy
+                        },
+                        source: Some(&task.source),
+                        destination: &task.destination,
+                        bytes: (!options.attributes_only).then_some(task.size),
+                        overwrites,
+                    },
+                    multi.as_ref(),
+                ),
+                Err(e) => errors.push(e.at(&task.source, &task.destination)),
             }
         }
         errors
     });
 
-    let mut interrupted = false;
-    let mut errors: Vec<(PathBuf, PathBuf, CopyError)> = Vec::new();
-
-    for (source, dest, e) in per_thread_errors.into_iter().flatten() {
-        match e {
-            CopyError::Io(ref io_err) if io_err.kind() == io::ErrorKind::Interrupted => {
-                interrupted = true;
-            }
-            _ => {
-                errors.push((source, dest, e));
-            }
-        }
-    }
+    let (interruptions, errors): (Vec<_>, Vec<_>) = per_thread_errors
+        .into_iter()
+        .flatten()
+        .partition(|e| e.kind() == io::ErrorKind::Interrupted);
 
     create_preserved_links(&plan, &settled, options)?;
     preserve_directory_attrs(&plan, options)?;
 
-    if interrupted {
+    if !interruptions.is_empty() {
         let completed = completed_files.load(Ordering::Relaxed);
-
-        eprintln!("\nCompleted:  {} files", completed);
-        eprintln!("Remaining:  {} files", plan.total_files - completed);
-
-        return Err(CopyError::Io(io::Error::new(
-            io::ErrorKind::Interrupted,
-            "Operation interrupted by user",
-        )));
+        reporter.message(
+            Severity::Warn,
+            "INCOMPLETE",
+            &format!(
+                "{completed} files were copied, {} were not",
+                plan.total_files - completed
+            ),
+            None,
+        );
+        return Err(CopyError::interrupted());
     }
 
     if !errors.is_empty() {
         if let Some(pb) = overall_pb {
             pb.abandon_with_message("Completed with errors");
         }
-        eprintln!("\nFailed to copy {} file(s):", errors.len());
-        for (source, _dest, err) in errors.iter().take(3) {
-            eprintln!("  {} - {}", source.display(), err);
-        }
-        if errors.len() > 3 {
-            eprintln!("  ... and {} more", errors.len() - 3);
-        }
-        return Err(CopyError::Io(io::Error::other(format!(
-            "{} file(s) failed to copy",
-            errors.len()
-        ))));
+        return CopyError::all(errors, plan.total_files);
     }
 
     if let Some(pb) = overall_pb {
@@ -316,6 +409,13 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
     settled.finish()
 }
 
+fn links_created(reporter: &Reporter, count: usize, kind: &str) {
+    let links = if count == 1 { "link" } else { "links" };
+    let message = format!("created {count} {kind} {links}");
+    reporter.message(Severity::Ok, "LINKS_CREATED", &message, None);
+}
+
+/// Copy one file. Tells whether an existing file was replaced.
 #[allow(clippy::too_many_arguments)]
 fn copy_core(
     source: &Path,
@@ -329,15 +429,15 @@ fn copy_core(
     total_files: usize,
     settled: &Settled,
     options: &CopyOptions,
-) -> CopyResult<()> {
+) -> CopyResult<bool> {
     if options.attributes_only {
-        settled.guard(source, destination, Action::Write, options)?;
+        let overwrites = settled.guard(source, destination, Effect::Write, options)?;
         if std::fs::symlink_metadata(destination).is_err() {
             // GNU cp creates an empty destination to carry the attributes.
             std::fs::File::create(destination)?;
         }
         preserve::apply_preserve_attrs(source, destination, options.preserve)?;
-        return Ok(());
+        return Ok(overwrites);
     }
 
     // Refuse to copy a file onto itself (also via a symlink or hard link to
@@ -346,9 +446,8 @@ fn copy_core(
     // One lstat of the destination answers the common case (absent) and
     // feeds the consent, same-file and dangling-symlink checks below.
     let dest_lmeta = std::fs::symlink_metadata(destination).ok();
-    if dest_lmeta.is_some() {
-        settled.guard(source, destination, Action::Write, options)?;
-    }
+    let overwrites =
+        dest_lmeta.is_some() && settled.guard(source, destination, Effect::Write, options)?;
     let mut is_same_file = dest_lmeta.is_some() && same_file(source, destination);
     if is_same_file && options.remove_destination && !same_dir_entry(source, destination) {
         // A symlink or hard link to the source can be removed without
@@ -367,15 +466,7 @@ fn copy_core(
         source
     };
     if is_same_file && !copy_from_backup {
-        return Err(CopyError::CopyFailed {
-            source: source.to_path_buf(),
-            destination: destination.to_path_buf(),
-            reason: format!(
-                "'{}' and '{}' are the same file",
-                source.display(),
-                destination.display()
-            ),
-        });
+        return Err(same_file_error(source, destination));
     }
 
     if let Some(backup_mode) = options.backup
@@ -385,15 +476,12 @@ fn copy_core(
     {
         let backup_path = generate_backup_path(destination, backup_mode)?;
         if same_file(source, &backup_path) {
-            return Err(CopyError::CopyFailed {
-                source: source.to_path_buf(),
-                destination: destination.to_path_buf(),
-                reason: format!(
-                    "backing up '{}' might destroy source; '{}' not copied",
-                    destination.display(),
-                    source.display()
-                ),
-            });
+            return Err(CopyError::refused(
+                source,
+                destination,
+                io::ErrorKind::AlreadyExists,
+                "backing up the destination might destroy source; not copied",
+            ));
         }
         create_backup(destination, &backup_path)?;
     }
@@ -408,7 +496,8 @@ fn copy_core(
                 return Err(CopyError::CopyFailed {
                     source: source.to_path_buf(),
                     destination: destination.to_path_buf(),
-                    reason: format!("Failed to remove destination: {}", e),
+                    kind: e.kind(),
+                    reason: format!("failed to remove destination: {}", e),
                 });
             }
         }
@@ -420,14 +509,12 @@ fn copy_core(
             std::fs::remove_file(destination)?;
         } else {
             // GNU cp refuses to create the target of a dangling destination symlink.
-            return Err(CopyError::CopyFailed {
-                source: source.to_path_buf(),
-                destination: destination.to_path_buf(),
-                reason: format!(
-                    "not writing through dangling symlink '{}'",
-                    destination.display()
-                ),
-            });
+            return Err(CopyError::refused(
+                source,
+                destination,
+                io::ErrorKind::AlreadyExists,
+                "not writing through dangling symlink",
+            ));
         }
     }
 
@@ -446,20 +533,12 @@ fn copy_core(
                     if let Some(pb) = overall_pb {
                         pb.inc(file_size);
                     }
-                    update_progress(
-                        source,
-                        destination,
-                        multi,
-                        overall_pb,
-                        completed_files,
-                        total_files,
-                        options,
-                    );
+                    update_progress(overall_pb, completed_files, total_files, options);
                     if options.preserve != PreserveAttr::none() {
                         preserve::apply_preserve_attrs(source, destination, options.preserve)
                             .map_err(CopyError::from)?;
                     }
-                    return Ok(());
+                    return Ok(overwrites);
                 }
                 Err(_e) if reflink_mode == ReflinkMode::Always => {
                     return Err(CopyError::ReflinkFailed {
@@ -484,10 +563,7 @@ fn copy_core(
     #[cfg(target_os = "linux")]
     let (mut src_file, dest_file) = {
         if options.abort.load(Ordering::Relaxed) {
-            return Err(CopyError::Io(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "Operation aborted by user",
-            )));
+            return Err(CopyError::interrupted());
         }
         match fast_copy(
             source,
@@ -501,16 +577,9 @@ fn copy_core(
         )? {
             FastCopy::Done => {
                 finish_file_bar(multi, file_pb);
-                update_progress(
-                    source,
-                    destination,
-                    multi,
-                    overall_pb,
-                    completed_files,
-                    total_files,
-                    options,
-                );
-                return finish_file(source, destination, file_mode, options);
+                update_progress(overall_pb, completed_files, total_files, options);
+                finish_file(source, destination, file_mode, options)?;
+                return Ok(overwrites);
             }
             FastCopy::Fallback(src_file, dest_file) => (src_file, dest_file),
         }
@@ -560,20 +629,7 @@ fn copy_core(
         if options.abort.load(Ordering::Relaxed) {
             dest_file.flush()?;
             drop(dest_file);
-            if let Err(e) = std::fs::remove_file(destination) {
-                eprintln!(
-                    "Could not remove incomplete file {}: {}",
-                    destination.display(),
-                    e
-                );
-            } else {
-                eprintln!("Cleaned up incomplete file: {}", destination.display());
-            }
-
-            return Err(CopyError::Io(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "Operation aborted by user",
-            )));
+            return Err(discard_incomplete(destination, &options.reporter));
         }
 
         let bytes_read = src_file.read(&mut buffer)?;
@@ -606,17 +662,9 @@ fn copy_core(
     dest_file.flush()?;
     finish_file_bar(multi, file_pb);
 
-    update_progress(
-        source,
-        destination,
-        multi,
-        overall_pb,
-        completed_files,
-        total_files,
-        options,
-    );
-
-    finish_file(source, destination, file_mode, options)
+    update_progress(overall_pb, completed_files, total_files, options);
+    finish_file(source, destination, file_mode, options)?;
+    Ok(overwrites)
 }
 
 /// Apply preserved attributes, then drop the owner-write bit added at
@@ -648,19 +696,19 @@ fn create_preserved_links(
     options: &CopyOptions,
 ) -> CopyResult<()> {
     for task in &plan.preserved_links {
-        settled.guard(&task.source, &task.destination, Action::Relink, options)?;
+        let overwrites = settled.guard(&task.source, &task.destination, Effect::Relink, options)?;
         if task.destination.symlink_metadata().is_ok() {
             std::fs::remove_file(&task.destination)?;
         }
-        std::fs::hard_link(&task.source, &task.destination).map_err(|_e| {
-            CopyError::HardlinkFailed {
-                source: task.source.clone(),
-                destination: task.destination.clone(),
-            }
-        })?;
-        if options.verbose {
-            log_verbose(None, &task.source, &task.destination);
-        }
+        std::fs::hard_link(&task.source, &task.destination)
+            .map_err(|e| CopyError::from(e).at(&task.source, &task.destination))?;
+        report(
+            options,
+            Action::HardLink,
+            &task.source,
+            &task.destination,
+            overwrites,
+        );
     }
     Ok(())
 }
@@ -675,13 +723,8 @@ fn preserve_directory_attrs(plan: &CopyPlan, options: &CopyOptions) -> CopyResul
         if let Some(src) = &dir_task.source
             && dir_task.destination.is_dir()
         {
-            preserve::apply_preserve_attrs(src, &dir_task.destination, options.preserve).map_err(
-                |e| CopyError::CopyFailed {
-                    source: src.clone(),
-                    destination: dir_task.destination.clone(),
-                    reason: e.to_string(),
-                },
-            )?;
+            preserve::apply_preserve_attrs(src, &dir_task.destination, options.preserve)
+                .map_err(|e| CopyError::from(e).at(src, &dir_task.destination))?;
         }
     }
     Ok(())
@@ -711,19 +754,12 @@ fn finish_file_bar(multi: Option<&MultiProgress>, file_pb: Option<ProgressBar>) 
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn update_progress(
-    source: &Path,
-    destination: &Path,
-    multi: Option<&MultiProgress>,
     overall_pb: Option<&ProgressBar>,
     completed_files: &AtomicUsize,
     total_files: usize,
     options: &CopyOptions,
 ) {
-    if options.verbose {
-        log_verbose(multi, source, destination);
-    }
     let completed = completed_files.fetch_add(1, Ordering::Relaxed) + 1;
     if let Some(pb) = overall_pb
         && matches!(options.progress_bar.style, ProgressBarStyle::Detailed)
@@ -744,7 +780,7 @@ mod tests {
         CopyOptions {
             recursive: false,
             resume: false,
-            verbose: false,
+            reporter: Reporter::default(),
             update: false,
             no_clobber: false,
             force: false,
@@ -793,7 +829,12 @@ mod tests {
         let result = copy(&source_dir, &dest_dir, &options);
 
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("use -r"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("`-r` was not given")
+        );
     }
 
     #[test]

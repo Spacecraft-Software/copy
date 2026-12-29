@@ -202,10 +202,54 @@ Configuration:
       --config <PATH>      Use custom config file
       --no-config          Ignore all config files
 
+Output:
+      --dry-run            Show what would be done, and change nothing
+      --json               Print the result as JSON
+      --format <FORMAT>    Output format [json|jsonl|yaml|csv]
+      --fields <FIELDS>    Only these fields, comma-separated
+  -0, --print0             Print each destination path, ended by a NUL byte
+  -q, --quiet              Print errors only
+      --color <WHEN>       Use color [auto|always|never]
+      --no-color           Same as --color never
+
 Other:
   -h, --help               Print help information
   -V, --version            Print version information
 ```
+
+## Scripts and agents
+
+`copy` and `move` print text by default, also into a pipe. They print JSON with
+`--json`, when `AI_AGENT` or `AGENT` is set to anything, or when `CI` is true.
+Results go to stdout; messages and errors go to stderr.
+
+```bash
+copy --dry-run -r site/ /srv/www/       # what would be copied and overwritten
+copy --json -v a.txt b.txt backup/      # the result, with every action
+copy --json --fields files,bytes_total -r src/ dst/
+copy schema                             # commands, options and output as JSON Schema
+move describe                           # a short summary for tools
+```
+
+An error has a code and a hint, which is a command that is safe to run:
+
+```
+[ERROR] source `notes.txt` does not exist
+  hint: ls -la .
+```
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Done, or skipped as asked |
+| 1 | Another failure, or you declined to replace a file |
+| 2 | Wrong usage, or `--yes` is needed. Nothing was changed |
+| 3 | A file or directory does not exist |
+| 4 | Permission denied |
+| 5 | Conflict, such as copying a file onto itself |
+| 130, 143 | Stopped by Ctrl-C or by a termination signal |
+
+`schema`, `describe` and, for `copy`, `config` are commands. To copy a file with
+such a name, write `./schema`.
 
 
 For complete usage examples, see [examples.md](docs/examples.md)

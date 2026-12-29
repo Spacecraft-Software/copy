@@ -8,6 +8,9 @@
 # wrappers that add --yes. A test that exports COPY_TEST_ASK gets the real thing.
 # Usage: PATH=target/release:$PATH tests/gnu/run.sh
 
+# An agent or a CI job would get JSON output and other exit messages.
+unset AI_AGENT AGENT CI
+
 dir="$(cd "$(dirname "$0")" && pwd)"
 wrappers="$(mktemp -d)" || exit 1
 trap 'rm -rf "$wrappers"' EXIT

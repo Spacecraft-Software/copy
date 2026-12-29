@@ -2,6 +2,7 @@ use super::exclude::should_exclude;
 use super::helper::with_parents;
 use crate::cli::args::{CopyOptions, FollowSymlink, SymlinkMode};
 use crate::error::{CopyError, CopyResult};
+use crate::report::Severity;
 use jwalk::WalkDirGeneric;
 use std::collections::{HashMap, HashSet};
 use std::fs::Metadata;
@@ -75,7 +76,10 @@ pub struct CopyPlan {
     pub total_files: usize,
     pub total_symlinks: usize,
     pub total_hardlinks: usize,
+    /// Left alone because `--resume` found them copied already.
     pub skipped_files: usize,
+    /// Left alone because of `-n` or `-u`.
+    pub kept_files: usize,
     pub skipped_size: u64,
 }
 
@@ -100,6 +104,7 @@ impl CopyPlan {
             total_symlinks: 0,
             total_hardlinks: 0,
             skipped_files: 0,
+            kept_files: 0,
             skipped_size: 0,
         }
     }
@@ -151,11 +156,9 @@ impl CopyPlan {
                 return Err(CopyError::CopyFailed {
                     source: pair[1].1.to_path_buf(),
                     destination: pair[1].0.to_path_buf(),
-                    reason: format!(
-                        "will not overwrite just-created '{}' with '{}'",
-                        pair[1].0.display(),
-                        pair[1].1.display()
-                    ),
+                    kind: io::ErrorKind::AlreadyExists,
+                    reason: "another source is copied there; will not overwrite just-created file"
+                        .to_string(),
                 });
             }
         }
@@ -275,6 +278,7 @@ impl CopyPlan {
         self.total_symlinks += other.total_symlinks;
         self.total_hardlinks += other.total_hardlinks;
         self.skipped_files += other.skipped_files;
+        self.kept_files += other.kept_files;
         self.skipped_size += other.skipped_size;
     }
 }
@@ -387,9 +391,14 @@ fn process_entry(
         if file_type.is_socket() || file_type.is_char_device() || file_type.is_block_device() {
             // Opening these would block or read device data; GNU cp recreates
             // them with mknod, which needs root. Skip rather than hang.
-            eprintln!(
-                "copy: skipping special file '{}' (not a regular file)",
-                source.display()
+            options.reporter.message(
+                Severity::Warn,
+                "SPECIAL_FILE",
+                &format!(
+                    "skipping special file `{}`, a socket or device node",
+                    source.display()
+                ),
+                None,
             );
             plan.special_files.push(source.to_path_buf());
             return Ok(());
@@ -425,8 +434,10 @@ fn process_entry(
         plan.mark_skipped(metadata.len());
     } else if options.update && dest_is_up_to_date(&dest_path, metadata) {
         // GNU cp -u silently leaves up-to-date destinations alone.
+        plan.kept_files += 1;
     } else if options.no_clobber && dest_path.symlink_metadata().is_ok() {
         // GNU cp -n silently leaves existing destinations alone.
+        plan.kept_files += 1;
     } else {
         #[cfg(unix)]
         let (mode, sparse) = {
@@ -459,41 +470,30 @@ pub fn preprocess_file(
     destination_metadata: Option<Metadata>,
 ) -> CopyResult<CopyPlan> {
     if source_metadata.is_dir() {
-        return Err(CopyError::CopyFailed {
-            source: source.to_path_buf(),
-            destination: destination.to_path_buf(),
-            reason: format!("'{}' is a directory", source.display()),
-        });
+        return Err(CopyError::NeedsRecursive(source.to_path_buf()));
     }
 
     let mut plan = CopyPlan::new();
 
     let dest_path = if options.parents {
-        let dest_meta = destination_metadata.ok_or_else(|| CopyError::CopyFailed {
-            source: source.to_path_buf(),
-            destination: destination.to_path_buf(),
-            reason: format!(
-                "Destination '{}' does not exist, with --parents destination must be a directory",
-                destination.display()
-            ),
-        })?;
+        let dest_meta = destination_metadata
+            .ok_or_else(|| CopyError::InvalidDestination(destination.to_path_buf()))?;
 
         if !dest_meta.is_dir() {
-            return Err(CopyError::CopyFailed {
-                source: source.to_path_buf(),
-                destination: destination.to_path_buf(),
-                reason: format!(
-                    "Destination '{}' is not a directory, with --parents destination must be a directory",
-                    destination.display()
+            return Err(CopyError::path(
+                destination,
+                io::Error::new(
+                    io::ErrorKind::NotADirectory,
+                    "not a directory, which `--parents` needs",
                 ),
-            });
+            ));
         }
 
         with_parents(destination, source)
     } else if let Some(dest_meta) = destination_metadata {
         if dest_meta.is_dir() {
             destination.join(source.file_name().ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidInput, "Invalid source path")
+                io::Error::new(io::ErrorKind::InvalidInput, "the source has no file name")
             })?)
         } else {
             destination.to_path_buf()
@@ -519,11 +519,7 @@ pub fn preprocess_file(
         &source_metadata,
         options,
     )
-    .map_err(|e| CopyError::CopyFailed {
-        source: source.to_path_buf(),
-        destination: dest_path,
-        reason: e.to_string(),
-    })?;
+    .map_err(|e| CopyError::from(e).at(source, &dest_path))?;
     Ok(plan)
 }
 
@@ -569,16 +565,15 @@ pub fn preprocess_directory(
         source.components().next_back(),
         Some(std::path::Component::CurDir)
     ) || source.as_os_str().as_encoded_bytes().ends_with(b"/.");
-    let root_destination =
-        if options.parents {
-            with_parents(destination, source)
-        } else if source_is_dot {
-            destination.to_path_buf()
-        } else {
-            destination.join(source.file_name().ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidInput, "Invalid source path")
-            })?)
-        };
+    let root_destination = if options.parents {
+        with_parents(destination, source)
+    } else if source_is_dot {
+        destination.to_path_buf()
+    } else {
+        destination.join(source.file_name().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "the source has no file name")
+        })?)
+    };
 
     // `copy -r dir dir` or `copy -r dir dir/sub` would recurse into its own copy.
     if let (Ok(src_canon), Some(dest_canon)) = (
@@ -589,11 +584,8 @@ pub fn preprocess_directory(
         return Err(CopyError::CopyFailed {
             source: source.to_path_buf(),
             destination: destination.to_path_buf(),
-            reason: format!(
-                "cannot copy a directory, '{}', into itself, '{}'",
-                source.display(),
-                root_destination.display()
-            ),
+            kind: io::ErrorKind::InvalidInput,
+            reason: "cannot copy a directory into itself".to_string(),
         });
     }
 
@@ -615,7 +607,8 @@ pub fn preprocess_directory(
                 std::fs::canonicalize(source).map_err(|e| CopyError::CopyFailed {
                     source: source.to_path_buf(),
                     destination: destination.to_path_buf(),
-                    reason: format!("Failed to canonicalize symlink: {}", e),
+                    kind: e.kind(),
+                    reason: format!("failed to canonicalize symlink: {}", e),
                 })?
             } else {
                 source.to_path_buf()
@@ -659,7 +652,8 @@ pub fn preprocess_directory(
         let entry = entry.map_err(|e| CopyError::CopyFailed {
             source: source.to_path_buf(),
             destination: destination.to_path_buf(),
-            reason: format!("Failed to read directory entry: {}", e),
+            kind: walk_error_kind(&e),
+            reason: format!("failed to read directory entry: {}", e),
         })?;
         let src_path = entry.path();
         if src_path == walk_root {
@@ -671,7 +665,8 @@ pub fn preprocess_directory(
             .map_err(|_| CopyError::CopyFailed {
                 source: source.to_path_buf(),
                 destination: destination.to_path_buf(),
-                reason: "Failed to calculate relative path".to_string(),
+                kind: io::ErrorKind::Other,
+                reason: "failed to calculate the relative path".to_string(),
             })?;
 
         let dest_path = root_destination.join(relative);
@@ -680,7 +675,8 @@ pub fn preprocess_directory(
             None => entry.metadata().map_err(|e| CopyError::CopyFailed {
                 source: src_path.to_path_buf(),
                 destination: destination.to_path_buf(),
-                reason: format!("Failed to get metadata: {}", e),
+                kind: walk_error_kind(&e),
+                reason: format!("failed to get metadata: {}", e),
             })?,
         };
 
@@ -697,42 +693,49 @@ pub fn preprocess_directory(
     Ok(plan)
 }
 
+/// Several sources can only go into a directory.
+pub fn require_directory(destination: &Path) -> CopyResult<()> {
+    match std::fs::metadata(destination) {
+        Ok(found) if found.is_dir() => Ok(()),
+        Ok(_) => Err(CopyError::path(
+            destination,
+            io::Error::new(io::ErrorKind::NotADirectory, "not a directory"),
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Err(CopyError::InvalidDestination(destination.to_path_buf()))
+        }
+        Err(error) => Err(CopyError::path(destination, error)),
+    }
+}
+
+fn walk_error_kind(error: &jwalk::Error) -> io::ErrorKind {
+    error
+        .io_error()
+        .map_or(io::ErrorKind::Other, io::Error::kind)
+}
+
 pub fn preprocess_multiple(
     sources: &[PathBuf],
     destination: &Path,
     options: &CopyOptions,
 ) -> CopyResult<CopyPlan> {
-    let dest_metadata = std::fs::metadata(destination)
-        .map_err(|_e| CopyError::InvalidDestination(destination.to_path_buf()))?;
-    if !dest_metadata.is_dir() {
-        return Err(CopyError::CopyFailed {
-            source: PathBuf::new(),
-            destination: destination.to_path_buf(),
-            reason: format!("Destination '{}' is not a directory", destination.display()),
-        });
-    }
+    require_directory(destination)?;
 
     let mut plan = CopyPlan::new();
 
     for source in sources {
         let metadata = match options.follow_symlink {
             FollowSymlink::Dereference | FollowSymlink::CommandLineSymlink => {
-                std::fs::metadata(source)
-                    .map_err(|_e| CopyError::InvalidSource(source.to_path_buf()))?
+                std::fs::metadata(source).map_err(|e| CopyError::source(source, e))?
             }
-            FollowSymlink::NoDereference => std::fs::symlink_metadata(source)
-                .map_err(|_e| CopyError::InvalidSource(source.to_path_buf()))?,
+            FollowSymlink::NoDereference => {
+                std::fs::symlink_metadata(source).map_err(|e| CopyError::source(source, e))?
+            }
         };
 
         if metadata.is_dir() {
-            let dir_plan =
-                preprocess_directory(source, source, destination, options).map_err(|e| {
-                    CopyError::CopyFailed {
-                        source: source.to_path_buf(),
-                        destination: destination.to_path_buf(),
-                        reason: e.to_string(),
-                    }
-                })?;
+            let dir_plan = preprocess_directory(source, source, destination, options)
+                .map_err(|e| e.at(source, destination))?;
             plan.merge(dir_plan);
         } else {
             let _source_root = source.parent().unwrap_or_else(|| Path::new("."));
@@ -743,7 +746,8 @@ pub fn preprocess_multiple(
                 destination.join(source.file_name().ok_or_else(|| CopyError::CopyFailed {
                     source: source.to_path_buf(),
                     destination: destination.to_path_buf(),
-                    reason: "Invalid source path".to_string(),
+                    kind: io::ErrorKind::InvalidInput,
+                    reason: "the source has no file name".to_string(),
                 })?)
             };
 
@@ -759,11 +763,7 @@ pub fn preprocess_multiple(
                 &metadata,
                 options,
             )
-            .map_err(|e| CopyError::CopyFailed {
-                source: source.to_path_buf(),
-                destination: dest_path.clone(),
-                reason: e.to_string(),
-            })?;
+            .map_err(|e| CopyError::from(e).at(source, &dest_path))?;
         }
     }
 

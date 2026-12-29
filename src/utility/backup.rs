@@ -14,7 +14,8 @@ pub fn generate_backup_path(destination: &Path, mode: BackupMode) -> CopyResult<
                 find_max_backup_number(destination).map_err(|e| CopyError::CopyFailed {
                     source: PathBuf::new(),
                     destination: destination.to_path_buf(),
-                    reason: format!("Failed to find backup number: {}", e),
+                    kind: e.kind(),
+                    reason: format!("failed to find backup number: {}", e),
                 })?;
             Ok(format_numbered_backup(destination, max_number + 1))
         }
@@ -23,7 +24,8 @@ pub fn generate_backup_path(destination: &Path, mode: BackupMode) -> CopyResult<
                 find_max_backup_number(destination).map_err(|e| CopyError::CopyFailed {
                     source: PathBuf::new(),
                     destination: destination.to_path_buf(),
-                    reason: format!("Failed to find backup number: {}", e),
+                    kind: e.kind(),
+                    reason: format!("failed to find backup number: {}", e),
                 })?;
             if max_number > 0 {
                 Ok(format_numbered_backup(destination, max_number + 1))
@@ -80,7 +82,8 @@ pub fn create_backup(destination: &Path, backup_path: &PathBuf) -> CopyResult<()
     std::fs::rename(destination, backup_path).map_err(|e| CopyError::CopyFailed {
         source: destination.to_path_buf(),
         destination: backup_path.clone(),
-        reason: format!("Failed to create backup: {}", e),
+        kind: e.kind(),
+        reason: format!("failed to create backup: {}", e),
     })
 }
 #[cfg(test)]

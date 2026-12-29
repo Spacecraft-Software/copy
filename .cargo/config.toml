@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Mohamed Hammad <Mohamed.Hammad@SpacecraftSoftware.org>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# `cargo test` and `cargo run` behave the same for a person, an agent and a CI
+# job. Empty means "not set", so the tests see text output unless they ask.
+[env]
+AI_AGENT = { value = "", force = true }
+AGENT = { value = "", force = true }
+CI = { value = "", force = true }
