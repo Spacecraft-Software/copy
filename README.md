@@ -327,6 +327,12 @@ best-effort basis for the maintainer's own use case. See [NOTICE.md](NOTICE.md)
 for the no-warranty/no-liability posture and [CONTRIBUTING.md](CONTRIBUTING.md)
 for contribution expectations.
 
+- **Assurance category:** A (Critical), because a failure can destroy files.
+  The project does not claim conformance to The Steelbore Standard yet;
+  [COMPLIANCE.md](COMPLIANCE.md) lists the departures and the gaps.
+- **Support:** best effort on the latest release only, with no backports. Forking
+  is encouraged. Report security problems as [SECURITY.md](SECURITY.md) says.
+
 ## License
 
 GPL-3.0-or-later — see [LICENSE](LICENSE). The upstream `cpx` code by Bhuminjay

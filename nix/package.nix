@@ -29,6 +29,9 @@ rustPlatform.buildRustPackage {
 
   cargoLock.lockFile = ../Cargo.lock; # committed lockfile -> no vendor hash
 
+  # Release test builds have no overflow checks, which the tests require.
+  checkType = "debug";
+
   # buildRustPackage installs every [[bin]] in the crate, so both `copy` and
   # `move` land in result/bin.
 

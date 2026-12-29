@@ -34,7 +34,8 @@ build() {
 check() {
     cd "$pkgname-$pkgver"
     export RUSTUP_TOOLCHAIN=stable
-    cargo test --frozen --release
+    # Not --release: that turns off the overflow checks that the tests require.
+    cargo test --frozen
 }
 
 package() {

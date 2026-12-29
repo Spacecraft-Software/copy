@@ -18,6 +18,10 @@ then removes the source. It is a Spacecraft Software-maintained fork of upstream
 `cpx`; upstream MIT attribution is preserved in `LICENSES/MIT.txt`, and fork
 modifications are distributed under GPL-3.0-or-later.
 
+Assurance **Category A** (Standard §19): a failure can destroy a user's files.
+Record every departure from the Standard in `COMPLIANCE.md`, with a reason and a
+date.
+
 ## Build, Test, Lint
 
 - Build: `cargo build`
@@ -25,14 +29,18 @@ modifications are distributed under GPL-3.0-or-later.
 - Test: `cargo test`
 - Integration tests only: `cargo test --test intergration`
 - One test by name: `cargo test test_copy_single_file`
+- Release-build tests, with overflow checks on: `CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true cargo test --release`
+- GNU suite: `cargo build --release && PATH=$PWD/target/release:$PATH tests/gnu/run.sh`
+- Dependency audit: `cargo audit`
+- Line endings, must print nothing: `git ls-files --eol | grep -E '^i/(crlf|mixed)'`
 - Lint: `cargo clippy --all-targets -- -D warnings`
 - Format check: `cargo fmt --check`
 - REUSE compliance: `nix-shell -p reuse --run "reuse lint"`
 - Optional SELinux feature build: `cargo build --features selinux-support` after installing libselinux development headers that provide `selinux/selinux.h`
 - Daily-drive install: always build and install the latest binary locally so the user can run `copy` from any directory — `cargo install --path . --locked` puts it on `PATH` at `~/.cargo/bin/copy`. Re-run after changes so the daily driver stays current.
 
-CI runs build, test, clippy with warnings denied, and format check. Keep all four
-green before handing work back.
+GitHub Actions is off in this fork, so nothing runs these for you. Run them all
+before handing work back.
 
 ## Architectural Invariants
 

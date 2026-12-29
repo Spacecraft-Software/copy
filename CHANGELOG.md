@@ -13,6 +13,8 @@ The `copy` fork, merged with upstream `cpx` 0.2.1.
 - `copy -n` also keeps existing files when copying symlinks, making links and
   copying pipes.
 - `move` exits with 1 when you decline to replace a file.
+- Updated dependencies with known vulnerabilities and removed two unused ones.
+- Added `COMPLIANCE.md`, `SECURITY.md` and `SKILL.md`.
 - `-p`, `-s`, `-b` and `--reflink` take their optional value only with `=`,
   as in `-p=all`.
 - Fixed data loss that upstream 0.2.1 still has: `copy link target` turned the

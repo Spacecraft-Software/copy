@@ -1,0 +1,51 @@
+<!--
+SPDX-FileCopyrightText: 2026 Mohamed Hammad <Mohamed.Hammad@SpacecraftSoftware.org>
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
+# Compliance register
+
+`copy` and `move` are **Category A** under The Steelbore Standard v2.26 (§19),
+because a failure can destroy a user's files. The project does **not** claim
+conformance yet: the last table lists what is missing. A clause that is in no
+table is applied.
+
+The entries are read again before each release. Milestones are those of the
+[PRD](https://github.com/Spacecraft-Software/Docs/blob/main/copy/prd/PRD.md).
+
+## Tailored
+
+The first four keep `cp` behavior where the CLI Standard differs. The maintainer
+settled them on 2026-12-29 (PRD §5).
+
+| Clause | Departure | Reason | Date |
+|---|---|---|---|
+| CLI Standard §3, `--force` | `-f` removes a destination that cannot be opened and tries again. It does not skip the overwrite question; only `--yes` does | `cp` and `mv` users already use `-f` in this sense | 2026-12-29 |
+| CLI Standard §5, output into a pipe | A pipe gets text, not JSON. JSON will need `--json` or a detected agent (M5) | Scripts read the output of `cp -v` as text | 2026-12-29 |
+| CLI Standard §1, stdout carries only data | The `-v` lines go to stdout | `cp -v` and `mv -v` do the same | 2026-12-29 |
+| CLI Standard §7, control characters in arguments | Accepted in file names. The overwrite question and its error show them escaped; other output follows in M5 | A copy tool has to handle every name the file system allows | 2026-12-29 |
+| §2 Naming | `copy` and `move` are plain names, not codenames | They say which commands they replace | 2026-12-29 |
+| CI gates (§3.1, §4.3, §6.5) | GitHub Actions is off. The checks in `AGENTS.md` are run locally before each merge | Avoids billing limits | 2026-12-29 |
+
+## Not applicable
+
+| Clause | Reason | Date |
+|---|---|---|
+| §3.1.1 TypeScript | No JavaScript runtime | 2026-12-29 |
+| §3.3 Post-quantum cryptography | No cryptography. The resume checksum guards against accidents, not attackers | 2026-12-29 |
+| §10 Key bindings | No interactive interface beyond a yes or no question | 2026-12-29 |
+| §12 Typography, §13 Design system | No graphical interface | 2026-12-29 |
+
+## Not met yet
+
+| Clause | Missing | Milestone |
+|---|---|---|
+| CLI Standard | JSON output, structured errors, the full exit codes, `--dry-run`, `schema`, `describe` and the remaining global flags | M5 |
+| §15.2 Attribution | Maintainer and project URL in `--version` and `--help` | M5 |
+| §11 Colors and themes, §18 Accessibility | All of it | M6 |
+| §8 Manual, §20 Requirements, §21 Traceability, §23 Interfaces | No Texinfo manual, and no requirement is traced to its evidence | M7 |
+| §21.2 Evidence for Category A | Tests only; no fuzzing or exhaustive checks | M7 |
+| §22 Budgets | None declared | M7 |
+| §24 Dependency qualification | `cargo audit` only; no records | M7 |
+| §5.5 Packaging | Only the Arch package is under `packaging/`, and only the Nix package has been built and tested | M8 |
+| §24.3 Bill of materials, §25 Baselines and release manifest | None | M8 |
