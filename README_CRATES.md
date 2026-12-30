@@ -41,7 +41,8 @@ Copying 51% ██████████████████████�
 
 ### Prerequisites
 
-- **Linux** (kernel 4.5+ recommended for fast copy); macOS builds are experimental
+- **Linux** (kernel 4.5+ recommended for fast copy)
+- **macOS**, experimental
 - **Rust** 1.88 or later (edition 2024)
 
 
@@ -94,16 +95,18 @@ copy --version
 
 ### Pre-built Binaries
 
-Each [release](https://github.com/Spacecraft-Software/copy/releases) has `copy`, `move` and the manual for Linux. The programs are static, so they run on every distribution.
+Each [release](https://github.com/Spacecraft-Software/copy/releases) has `copy`, `move` and the manual. The programs for Linux are static, so they run on every distribution.
 
-| Processor | File |
+| System | File |
 |--------|-------|
-| x86_64 | `copy-linux-x86_64-musl.tar.gz` |
-| aarch64 | `copy-linux-aarch64-musl.tar.gz` |
-| armv7 | `copy-linux-armv7-musl.tar.gz` |
+| Linux, x86_64 | `copy-linux-x86_64-musl.tar.gz` |
+| Linux, aarch64 | `copy-linux-aarch64-musl.tar.gz` |
+| Linux, armv7 | `copy-linux-armv7-musl.tar.gz` |
+| macOS, Intel | `copy-macos-x86_64.tar.gz` |
+| macOS, ARM (M1 and newer) | `copy-macos-aarch64.tar.gz` |
 
 ```bash
-curl -fsSL https://github.com/Spacecraft-Software/copy/releases/download/copy-v0.3.0/copy-linux-x86_64-musl.tar.gz | tar xz
+curl -fsSL https://github.com/Spacecraft-Software/copy/releases/download/copy-v0.3.1/copy-linux-x86_64-musl.tar.gz | tar xz
 ./copy-linux-x86_64-musl/copy --version
 ```
 
@@ -377,7 +380,7 @@ Options: `-t`, `--yes`, `-i`, `-f`, `-n`, `-u`, `-b`, `-v`, plus `-j`, `--reflin
 | Platform | Status | Notes |
 |----------|--------|-------|
 | **Linux** | ✅ Supported | copy_file_range fast path (kernel 4.5+), hole-preserving sparse copies |
-| macOS | 🧪 Experimental | no programs in the releases: build it with `cargo install`. The tests pass on Macs in CI; feedback from daily use is welcome |
+| macOS | 🧪 Experimental | programs for Intel and ARM in the releases. The tests pass on Macs in CI; feedback from daily use is welcome |
 | Windows | 🔄 Planned | To be released |
 
 ## Quick Start for Developers

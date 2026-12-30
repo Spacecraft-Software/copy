@@ -350,7 +350,7 @@
 
 (package
   (name "copy")
-  (version "0.3.0")
+  (version "0.3.1")
   (source
    (origin
      (method url-fetch)
@@ -358,7 +358,7 @@
                          "/releases/download/copy-v" version
                          "/copy-" version ".tar.gz"))
      (sha256
-      (base32 "1hfi41wj7p3fl5j00gvhp3gva71pnakf3mp5x507maa0nw22x4a9"))))
+      (base32 "1xa601d3rydab1nc78hq6ink6769gm524k1c73iz159sialmzgwm"))))
   (build-system cargo-build-system)
   (arguments
    (list

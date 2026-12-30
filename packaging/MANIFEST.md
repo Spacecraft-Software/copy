@@ -3,21 +3,22 @@ SPDX-FileCopyrightText: 2026 Mohamed Hammad <Mohamed.Hammad@SpacecraftSoftware.o
 SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# Release manifest: copy 0.3.0
+# Release manifest: copy 0.3.1
 
-`copy` and `move` for Linux: the first release of the fork that has `move`.
+`copy` and `move` for Linux, and for the first time for macOS. It also removes the
+incomplete copy that 0.3.0 left when Ctrl-C stopped the copy of a file with holes.
 **Do not use releases up to v0.1.5: they can lose data.**
 
-Both programs now ask before they replace a file. Scripts that overwrite files
-need `--yes`. Exit codes and the output under agents and CI jobs changed too. See
-[CHANGELOG.md](https://github.com/Spacecraft-Software/copy/blob/copy-v0.3.0/CHANGELOG.md).
+Since 0.3.0, both programs ask before they replace a file. Scripts that overwrite
+files need `--yes`. See
+[CHANGELOG.md](https://github.com/Spacecraft-Software/copy/blob/copy-v0.3.1/CHANGELOG.md).
 
 ## Identity
 
 | | |
 |---|---|
-| Version | 0.3.0, 2026-12-30 |
-| Tag | `copy-v0.3.0`, signed; its time is that of the release |
+| Version | 0.3.1, 2026-12-30 |
+| Tag | `copy-v0.3.1`, signed; its time is that of the release |
 | Assurance category | A (The Steelbore Standard v2.26, §19) |
 | Maintainer | Mohamed Hammad, <Mohamed.Hammad@SpacecraftSoftware.org> |
 
@@ -25,13 +26,14 @@ need `--yes`. Exit codes and the output under agents and CI jobs changed too. Se
 
 | File | Contents |
 |---|---|
-| `copy-0.3.0.tar.gz` | Source, without `packaging/` |
+| `copy-0.3.1.tar.gz` | Source, without `packaging/` |
 | `copy-linux-x86_64-musl.tar.gz`, `copy-linux-aarch64-musl.tar.gz`, `copy-linux-armv7-musl.tar.gz` | Static programs, manual and licenses |
-| `copy-0.3.0.cdx.json` | Bill of materials, CycloneDX 1.5 |
+| `copy-macos-x86_64.tar.gz`, `copy-macos-aarch64.tar.gz` | Programs for Intel and ARM Macs, manual and licenses |
+| `copy-0.3.1.cdx.json` | Bill of materials, CycloneDX 1.5 |
 | `SHA256SUMS` | Checksums of all files |
 
 SHA-256 of the source, as in the three package definitions:
-`49912e04b740a97a40e9e5d6e1a6b2371cb5dfb8703f0064a16edc237920d1c1`
+`95bf5fa98a3a95f0e3382c4c224a7dc91c336d3418a2c36c58aaf93c5a0046f5`
 
 ## Provenance
 
@@ -41,7 +43,7 @@ settings of Cargo; `-C target-cpu=native` is off because the programs must run o
 other computers, and link-time optimization is off because it was not measured.
 
 `packaging/source-archive.sh` makes the same source archive from the tag every
-time. `packaging/build-static.sh` makes the programs from it; two builds on one
+time. `packaging/build-programs.sh` makes the programs from it; two builds on one
 computer were identical. Other computers were not compared.
 
 ## Verification
@@ -78,8 +80,9 @@ used and removed again: ask before overwriting, copy with `--verify`, move.
 
 ## Known issues
 
-- macOS: not ready. Not all tests pass on it, and there are no programs for it. Access control lists are
-  not carried over there.
+- macOS: experimental. Its programs are not signed by a registered developer, so macOS
+  may block a file that a browser downloaded; `install.sh` and `curl` avoid that.
+  Access control lists are not carried over there.
 - `copy --verify` needs free space for a second copy of each file it replaces.
 - Differences from GNU `cp`: `docs/gnu-compat.md`.
 
