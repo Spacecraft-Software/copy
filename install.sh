@@ -1,9 +1,9 @@
 #!/bin/bash
 set -e
 # copy + move installer script
-# Usage: curl -fsSL https://raw.githubusercontent.com/UnbreakableMJ/copy/main/install.sh | bash
+# Usage: curl -fsSL https://raw.githubusercontent.com/Spacecraft-Software/copy/main/install.sh | bash
 
-REPO="UnbreakableMJ/copy"
+REPO="Spacecraft-Software/copy"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/bin}"
 BINARIES="copy move"
 

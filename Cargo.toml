@@ -4,7 +4,7 @@
 [package]
 name = "copy"
 description = "Modern, fast file copy and move tools"
-repository = "https://github.com/UnbreakableMJ/copy"
+repository = "https://github.com/Spacecraft-Software/copy"
 readme = "README_CRATES.md"
 keywords = ["copy", "file", "cli", "backup", "utility"]
 version = "0.2.1"

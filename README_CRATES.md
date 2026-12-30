@@ -47,12 +47,12 @@ Copying 51% ██████████████████████�
 
 ### Quick Install (Recommended)
 ```bash
-curl -fsSL https://raw.githubusercontent.com/UnbreakableMJ/copy/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Spacecraft-Software/copy/main/install.sh | bash
 ```
 
 Or with wget:
 ```bash
-wget -qO- https://raw.githubusercontent.com/UnbreakableMJ/copy/main/install.sh | bash
+wget -qO- https://raw.githubusercontent.com/Spacecraft-Software/copy/main/install.sh | bash
 ```
 
 ### Arch Linux (AUR)
@@ -66,8 +66,8 @@ cd packaging/aur && makepkg -si
 ### Nix / NixOS
 This repo is a flake. Run or install `copy` straight from GitHub:
 ```bash
-nix run github:UnbreakableMJ/copy -- --help
-nix profile install github:UnbreakableMJ/copy
+nix run github:Spacecraft-Software/copy -- --help
+nix profile install github:Spacecraft-Software/copy
 ```
 For a dev shell with the Rust toolchain, run `nix develop`.
 
@@ -89,13 +89,13 @@ package for your distribution).
 
 ### From Source
 ```bash
-cargo install --git https://github.com/UnbreakableMJ/copy
+cargo install --git https://github.com/Spacecraft-Software/copy
 copy --version
 ```
 
 ### Pre-built Binaries
 
-Prebuilt Linux binaries are attached to each [release](https://github.com/UnbreakableMJ/copy/releases). The current release is **v0.1.5**:
+Prebuilt Linux binaries are attached to each [release](https://github.com/Spacecraft-Software/copy/releases). The current release is **v0.1.5**:
 
 | Target | Asset |
 |--------|-------|
@@ -106,7 +106,7 @@ Prebuilt Linux binaries are attached to each [release](https://github.com/Unbrea
 
 ```bash
 # Example: x86_64 (glibc)
-curl -fsSL https://github.com/UnbreakableMJ/copy/releases/download/v0.1.5/copy-linux-x86_64.tar.gz | tar xz
+curl -fsSL https://github.com/Spacecraft-Software/copy/releases/download/v0.1.5/copy-linux-x86_64.tar.gz | tar xz
 ./copy --version
 ```
 
@@ -358,7 +358,7 @@ Options: `-t`, `--yes`, `-i`, `-f`, `-n`, `-u`, `-b`, `-v`, plus `-j`, `--reflin
 
 ## Quick Start for Developers
 ```bash
-git clone https://github.com/UnbreakableMJ/copy.git
+git clone https://github.com/Spacecraft-Software/copy.git
 cd copy
 
 # Run tests

@@ -5,7 +5,7 @@
 **A modern, fast file copy tool for Linux with progress bars, resume capability, and more.**
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
-[![CI](https://github.com/UnbreakableMJ/copy/actions/workflows/ci.yml/badge.svg)](https://github.com/UnbreakableMJ/copy/actions/workflows/ci.yml)
+[![CI](https://github.com/Spacecraft-Software/copy/actions/workflows/ci.yml/badge.svg)](https://github.com/Spacecraft-Software/copy/actions/workflows/ci.yml)
 
 
 [Features](#features) •
@@ -45,12 +45,12 @@
 
 ### Quick Install
 ```bash
-curl -fsSL https://raw.githubusercontent.com/UnbreakableMJ/copy/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Spacecraft-Software/copy/main/install.sh | bash
 ```
 
 Or with wget:
 ```bash
-wget -qO- https://raw.githubusercontent.com/UnbreakableMJ/copy/main/install.sh | bash
+wget -qO- https://raw.githubusercontent.com/Spacecraft-Software/copy/main/install.sh | bash
 ```
 
 ### Arch Linux (AUR)
@@ -64,8 +64,8 @@ cd packaging/aur && makepkg -si
 ### Nix / NixOS
 This repo is a flake. Run or install `copy` straight from GitHub:
 ```bash
-nix run github:UnbreakableMJ/copy -- --help
-nix profile install github:UnbreakableMJ/copy
+nix run github:Spacecraft-Software/copy -- --help
+nix profile install github:Spacecraft-Software/copy
 ```
 For a dev shell with the Rust toolchain, run `nix develop`.
 
@@ -88,13 +88,13 @@ package for your distribution).
 
 ### From Source
 ```bash
-cargo install --git https://github.com/UnbreakableMJ/copy
+cargo install --git https://github.com/Spacecraft-Software/copy
 copy --version
 ```
 
 ### Pre-built Binaries
 
-Prebuilt Linux binaries are attached to each [release](https://github.com/UnbreakableMJ/copy/releases). The current release is **v0.1.5**:
+Prebuilt Linux binaries are attached to each [release](https://github.com/Spacecraft-Software/copy/releases). The current release is **v0.1.5**:
 
 | Target | Asset |
 |--------|-------|
@@ -105,7 +105,7 @@ Prebuilt Linux binaries are attached to each [release](https://github.com/Unbrea
 
 ```bash
 # Example: x86_64 (glibc)
-curl -fsSL https://github.com/UnbreakableMJ/copy/releases/download/v0.1.5/copy-linux-x86_64.tar.gz | tar xz
+curl -fsSL https://github.com/Spacecraft-Software/copy/releases/download/v0.1.5/copy-linux-x86_64.tar.gz | tar xz
 ./copy --version
 ```
 
@@ -358,7 +358,7 @@ Key options: `-t/--target-directory`, `--yes`, `-i/--interactive`, `-f/--force`,
 
 ## Quick Start for Developers
 ```bash
-git clone https://github.com/UnbreakableMJ/copy.git
+git clone https://github.com/Spacecraft-Software/copy.git
 cd copy
 
 # Run tests
@@ -381,7 +381,7 @@ PATH=target/release:$PATH tests/gnu/run.sh
 ```
 
 
-This is a personal fork maintained on a best-effort basis; [issue reports](https://github.com/UnbreakableMJ/copy/issues) are welcome.
+This is a personal fork maintained on a best-effort basis; [issue reports](https://github.com/Spacecraft-Software/copy/issues) are welcome.
 
 ## Project Posture
 

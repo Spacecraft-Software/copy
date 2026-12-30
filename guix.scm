@@ -73,7 +73,7 @@ directory = ~s~%" #$%vendor)))
             (install-file "LICENSES/MIT.txt"
                           (string-append #$output "/share/licenses/copy")))))))
   (native-inputs (list rust (list rust "cargo")))
-  (home-page "https://github.com/UnbreakableMJ/copy")
+  (home-page "https://github.com/Spacecraft-Software/copy")
   (synopsis "Modern, fast file copy and move tools")
   (description
    "This package provides @command{copy} and @command{move}, modern parallel

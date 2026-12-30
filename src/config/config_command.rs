@@ -135,7 +135,7 @@ fn highlighted(toml: &str, reporter: &Reporter) -> String {
 
 fn add_comments_to_config(toml: &str) -> String {
     let header = r#"# copy configuration file
-# For more information, see: https://github.com/UnbreakableMJ/copy/blob/main/docs/configuration.md
+# For more information, see: https://github.com/Spacecraft-Software/copy/blob/main/docs/configuration.md
 
 "#;
 

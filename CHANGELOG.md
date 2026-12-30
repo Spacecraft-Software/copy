@@ -51,6 +51,8 @@ The `copy` fork, merged with upstream `cpx` 0.2.1.
   `-r -l` also link named pipes, sockets and devices, and `--attributes-only` no
   longer gives a directory the mode of a file.
 - The oldest Rust version that builds the programs is 1.88, not 1.85.
+- The repository moved to <https://github.com/Spacecraft-Software/copy>. The old
+  address leads there.
 - A failed backup or destination removal now stops that file's copy.
 - A recursive copy that leaves out a socket or device node, a POSIX ACL that
   cannot be preserved, and a failing sparse-file probe no longer end in success.

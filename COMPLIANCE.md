@@ -27,7 +27,6 @@ settled them on 2026-12-29 (PRD §5).
 | §11.6.3 Light or dark | A theme's `dark`, `light` and `follow-color-scheme` keys are read but not used | A terminal program is not told which of the two applies | 2026-12-30 |
 | §18 Accessible mode, output into a pipe | Only `--accessible` on the command line changes it. `SPACECRAFT_A11Y`, the config file and the hints apply to a terminal | Scripts read the output of `cp -v` as text | 2026-12-30 |
 | §2 Naming | `copy` and `move` are plain names, not codenames | They say which commands they replace | 2026-12-29 |
-| CI gates (§3.1, §4.3, §6.5) | GitHub Actions is off. The checks in `AGENTS.md` are run locally before each merge | Avoids billing limits | 2026-12-29 |
 
 ## Evidence for Category A
 
@@ -63,6 +62,7 @@ matrix is written to `target/tmp/traceability.md`. Results of 2026-12-30:
 | §21.2 Mutation testing, worst-case bounds | No `cargo mutants` run, and no written bound for each loop and allocation | Not planned |
 | §21.5 Validation | The needs have not been tried on an installed package | M8 |
 | §22.2 Budgets before the code | Declared before they were measured, but after the code was written. The program files have 18% and 20% left, which is amber | Not planned |
+| §22.4 Budgets in CI | Measured by hand; the machines of GitHub differ from run to run | Not planned |
 | §24 `jwalk` | Unmaintained since 2026-08; see `DEPENDENCIES.md` | Not planned |
 | §24.2 Pinned toolchain | `flake.lock` pins the compiler of the Nix build only | M8 |
 | §5.5 Packaging | Only the Arch package is under `packaging/`, and only the Nix package has been built and tested | M8 |
