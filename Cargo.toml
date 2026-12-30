@@ -7,7 +7,7 @@ description = "Modern, fast file copy and move tools"
 repository = "https://github.com/Spacecraft-Software/copy"
 readme = "README_CRATES.md"
 keywords = ["copy", "file", "cli", "backup", "utility"]
-version = "0.2.1"
+version = "0.3.0"
 authors = [
     "Bhuminjay Soni <bhuminjaysoni@gmail.com>",            # original author of cpx
     "Mohamed Hammad <Mohamed.Hammad@SpacecraftSoftware.org>", # copy fork maintainer

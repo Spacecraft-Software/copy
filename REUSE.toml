@@ -17,16 +17,13 @@ path = [
   "Cargo.toml",
   "rustfmt.toml",
   "flake.nix",
-  "nix/*.nix",
-  "guix.scm",
-  "packaging/aur/PKGBUILD",
   "install.sh",
   "benchmarks/*.sh",
   "tests/gnu/*.sh",
   "tests/gnu/expected-failures",
   ".github/workflows/*.yml",
   ".gitignore",
-  "packaging/aur/.SRCINFO",
+  "packaging/.SRCINFO",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Mohamed Hammad <Mohamed.Hammad@SpacecraftSoftware.org>"

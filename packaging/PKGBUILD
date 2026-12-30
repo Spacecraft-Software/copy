@@ -3,17 +3,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 pkgname=copy
-pkgver=0.1.5
+pkgver=0.3.0
 pkgrel=1
 pkgdesc="Modern, fast file copy and move tools"
 arch=('x86_64' 'aarch64')
 url="https://github.com/Spacecraft-Software/copy"
 license=('GPL-3.0-or-later')
-depends=('gcc-libs')
-makedepends=('cargo')
+depends=('glibc' 'libgcc')
+makedepends=('cargo' 'texinfo')
 provides=('move')
-source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('5f9e42b24b63cfd4071a6160ed45603f34553fe48bc22fd514dce740026af614')
+source=("$url/releases/download/copy-v$pkgver/$pkgname-$pkgver.tar.gz")
+sha256sums=('78cd9a2b9f4154285b46209383fe68d260464e89c5fc49e513cbb5ba418e5d19')
 
 prepare() {
     cd "$pkgname-$pkgver"
@@ -29,6 +29,7 @@ build() {
     # preservation, add the libselinux headers to depends/makedepends and append
     # `--features selinux-support` below.
     cargo build --frozen --release
+    make info
 }
 
 check() {
@@ -42,6 +43,7 @@ package() {
     cd "$pkgname-$pkgver"
     install -Dm0755 "target/release/copy" "$pkgdir/usr/bin/copy"
     install -Dm0755 "target/release/move" "$pkgdir/usr/bin/move"
+    install -Dm0644 target/doc-manual/copy.info "$pkgdir/usr/share/info/copy.info"
     install -Dm0644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
     install -Dm0644 LICENSES/MIT.txt "$pkgdir/usr/share/licenses/$pkgname/MIT.txt"
 }

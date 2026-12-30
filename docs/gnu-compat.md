@@ -19,7 +19,7 @@ names in `tests/gnu/expected-failures` are known differences from GNU cp
 listed below; the runner reports them as `XFAIL` and fails CI only on an
 unexpected failure or an unexpected pass.
 
-Current state (Linux, non-root): 49 pass, 10 expected failures, 9 skipped.
+Current state (Linux, non-root): 51 pass, 9 expected failures, 10 skipped.
 
 ## Intentional differences
 

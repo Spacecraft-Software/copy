@@ -34,7 +34,7 @@ us if `copy` is affected.
 | Anything older | No, and fixes are not backported |
 
 **Releases up to v0.1.5 can lose data**, for example when a file is copied onto
-itself. The fixes are on the `spacecraft` branch and in no release yet.
+itself. Use copy-v0.3.0 or newer.
 
 ## Disclosure and credit
 

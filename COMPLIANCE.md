@@ -26,6 +26,7 @@ settled them on 2026-12-29 (PRD §5).
 | CLI Standard §7, control characters in arguments | Accepted in file names, and escaped in text output. `--print0` prints names unchanged | A copy tool has to handle every name the file system allows | 2026-12-29 |
 | §11.6.3 Light or dark | A theme's `dark`, `light` and `follow-color-scheme` keys are read but not used | A terminal program is not told which of the two applies | 2026-12-30 |
 | §18 Accessible mode, output into a pipe | Only `--accessible` on the command line changes it. `SPACECRAFT_A11Y`, the config file and the hints apply to a terminal | Scripts read the output of `cp -v` as text | 2026-12-30 |
+| §25.3 Checksums in the manifest | The manifest in `packaging/` has the checksum of the source archive. Those of the programs and the bill of materials are in `SHA256SUMS` of the release | The release job makes them after the tag | 2026-12-30 |
 | §2 Naming | `copy` and `move` are plain names, not codenames | They say which commands they replace | 2026-12-29 |
 
 ## Evidence for Category A
@@ -36,7 +37,7 @@ matrix is written to `target/tmp/traceability.md`. Results of 2026-12-30:
 | Evidence | Result |
 |---|---|
 | Every combination of source, destination, consent and one option (`tests/exhaustive.rs`) | 41,348 cases of `copy` and 14,280 of `move`, all pass |
-| The same with every pair of options | 252,076 and 17,136 cases, all pass |
+| The same with every pair of options | 290,724 and 28,560 cases, all pass |
 | Fuzzing of every text parser (`fuzz/`) | 1.3 million inputs in two minutes, no failure |
 | Line coverage by the tests, without the exhaustive ones | 89% |
 | Budgets (`benches/budgets.rs`) | All kept |
@@ -58,11 +59,7 @@ matrix is written to `target/tmp/traceability.md`. Results of 2026-12-30:
 | CLI Standard, `schema --format anthropic`, `openai`, `gemini`, `mcp` | Recommended only; `schema` prints plain JSON Schema | Not planned |
 | Agentic CLI, omitting null fields | An action keeps `"bytes": null`, so that every row has the same fields | Not planned |
 | §18.4 Accessibility check | Read through the `espeak-ng` synthesizer, but not yet by a person with a screen reader | Not planned |
-| §8 Manual as PDF | `make pdf` has not been tried; it needs TeX. Info and HTML build without a warning. No package installs the manual | M8 |
+| §8 Manual as PDF | `make pdf` has not been tried; it needs TeX. Info and HTML build without a warning | Not planned |
 | §21.2 Mutation testing, worst-case bounds | No `cargo mutants` run, and no written bound for each loop and allocation | Not planned |
-| §21.5 Validation | The needs have not been tried on an installed package | M8 |
-| §22.2 Budgets before the code | Declared before they were measured, but after the code was written. The program files have 18% and 20% left, which is amber | Not planned |
+| §22.2 Budgets before the code | Declared before they were measured, but after the code was written. The program files have 13% and 15% left, which is amber | Not planned |
 | §22.4 Budgets in CI | Measured by hand; the machines of GitHub differ from run to run | Not planned |
-| §24.2 Pinned toolchain | `flake.lock` pins the compiler of the Nix build only | M8 |
-| §5.5 Packaging | Only the Arch package is under `packaging/`, and only the Nix package has been built and tested | M8 |
-| §24.3 Bill of materials, §25 Baselines and release manifest | None | M8 |

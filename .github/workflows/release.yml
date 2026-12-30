@@ -1,120 +1,118 @@
+# SPDX-FileCopyrightText: 2026 Mohamed Hammad <Mohamed.Hammad@SpacecraftSoftware.org>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 name: Release
+
+# A tag such as `copy-v1.2.3` publishes a release. Upstream's tags (`v1.2.3`) do
+# not match. A run by hand does everything except publishing.
 on:
   push:
     tags:
-      - "v*.*.*"
+      - "copy-v*.*.*"
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+
+# Actions are pinned to a commit, because a tag can be moved.
 jobs:
-  create-release:
+  source:
+    name: Source archive and bill of materials
     runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.get_version.outputs.version }}
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Get version from tag
-        id: get_version
-        run: echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
-
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          name: copy v${{ steps.get_version.outputs.version }}
-          generate_release_notes: true
+          persist-credentials: false
 
-  build-release:
-    needs: create-release
-    runs-on: ${{ matrix.os }}
-    strategy:
-      # One target failing must not cancel the others' uploads.
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            artifact_name: copy
-            asset_name: copy-linux-x86_64
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-musl
-            artifact_name: copy
-            asset_name: copy-linux-x86_64-musl
-          - os: ubuntu-latest
-            target: aarch64-unknown-linux-gnu
-            artifact_name: copy
-            asset_name: copy-linux-aarch64
-          - os: ubuntu-latest
-            target: armv7-unknown-linux-gnueabihf
-            artifact_name: copy
-            asset_name: copy-linux-armv7
-          - os: ubuntu-latest
-            target: aarch64-unknown-linux-musl
-            artifact_name: copy
-            asset_name: copy-linux-aarch64-musl
-          - os: ubuntu-latest
-            target: armv7-unknown-linux-musleabihf
-            artifact_name: copy
-            asset_name: copy-linux-armv7-musl
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            artifact_name: copy
-            asset_name: copy-macos-x86_64
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            artifact_name: copy
-            asset_name: copy-macos-aarch64
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - name: Install cross (prebuilt)
-        if: runner.os == 'Linux'
-        uses: taiki-e/install-action@cross
-
-      - name: Build (Linux, via cross)
-        if: runner.os == 'Linux'
-        run: cross build --release --target ${{ matrix.target }}
-
-      - name: Build (macOS)
-        if: runner.os == 'macOS'
-        run: cargo build --release --target ${{ matrix.target }}
-
-      - name: Install strip tools
-        if: runner.os == 'Linux'
+      - name: Require a signed tag
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y binutils-arm-linux-gnueabihf binutils-aarch64-linux-gnu
+          object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object | select(.type == "tag") | .sha')
+          test -n "$object"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object" --jq .verification.verified)" = true
 
-      - name: Strip binary
+      - name: Compare the packages with the source archive
         run: |
-          if [[ "${{ runner.os }}" == "macOS" ]]; then
-            strip target/${{ matrix.target }}/release/${{ matrix.artifact_name }} || true
-          elif [[ "${{ matrix.target }}" == *"musl"* ]]; then
-            strip target/${{ matrix.target }}/release/${{ matrix.artifact_name }} || true
-          elif [[ "${{ matrix.target }}" == armv7-* ]]; then
-            arm-linux-gnueabihf-strip target/${{ matrix.target }}/release/${{ matrix.artifact_name }} || true
-          elif [[ "${{ matrix.target }}" == aarch64-unknown-linux-* ]]; then
-            aarch64-linux-gnu-strip target/${{ matrix.target }}/release/${{ matrix.artifact_name }} || true
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            packaging/check.sh "$GITHUB_REF_NAME"
           else
-            strip target/${{ matrix.target }}/release/${{ matrix.artifact_name }}
+            packaging/check.sh
           fi
 
-      - name: Create archive
+      - name: List the dependencies
         run: |
-          cd target/${{ matrix.target }}/release
-          tar czf ${{ matrix.asset_name }}.tar.gz ${{ matrix.artifact_name }}
-          cd -
-          mv target/${{ matrix.target }}/release/${{ matrix.asset_name }}.tar.gz .
+          cargo install --locked --version 0.5.10 cargo-cyclonedx
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) cargo cyclonedx \
+            --format json --spec-version 1.5 --target all --override-filename "copy-$version.cdx"
+          mv "copy-$version.cdx.json" target/release-files/
+          cp packaging/MANIFEST.md "target/release-files/copy-$version-MANIFEST.md"
 
-      - name: Upload Release Asset
-        uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          files: ./${{ matrix.asset_name }}.tar.gz
+          name: source
+          path: target/release-files/
+          if-no-files-found: error
+
+  programs:
+    name: Programs for ${{ matrix.name }}
+    needs: source
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - name: x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - name: aarch64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - name: armv7
+            os: ubuntu-latest
+            target: armv7-unknown-linux-musleabihf
+            runner: qemu-arm
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+          path: target/release-files
+      - run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends texinfo qemu-user
+      - run: |
+          packaging/build-static.sh target/release-files/copy-*.tar.gz \
+            ${{ matrix.target }} copy-linux-${{ matrix.name }}-musl ${{ matrix.runner }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs-${{ matrix.name }}
+          path: target/release-files/copy-linux-*
+          if-no-files-found: error
+
+  publish:
+    name: Checksums and release
+    needs: programs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: files
+          merge-multiple: true
+      - run: cd files && sha256sum -- * | tee ../SHA256SUMS && mv ../SHA256SUMS .
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "copy ${GITHUB_REF_NAME#copy-v}" --notes-file files/*-MANIFEST.md

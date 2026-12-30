@@ -4,3 +4,7 @@
 # Steelbore Standard §6.5: text files are stored with LF line endings, whatever
 # a contributor's core.autocrlf says.
 * text=auto eol=lf
+
+# The package definitions hold the checksum of the source archive, so they
+# cannot be in it. See packaging/source-archive.sh.
+/packaging export-ignore
