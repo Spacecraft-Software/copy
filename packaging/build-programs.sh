@@ -41,11 +41,15 @@ mkdir "$work/$name"
 cp "target/$target/release/copy" "target/$target/release/move" \
     target/doc-manual/copy.info LICENSE LICENSES/MIT.txt "$work/$name"
 
-[ "$runner" = none ] || "$here/try-programs.sh" "$work/$name" "$runner"
-
 cd "$work/$name"
-# An ARM Mac refuses a program without a valid signature.
-case $target in *-apple-*) codesign --verify copy move ;; esac
+# An ARM Mac refuses a program without a valid signature. This one, `-`, names
+# nobody and needs no key.
+case $target in *-apple-*)
+    codesign --force --sign - copy move
+    codesign --verify --strict copy move
+    ;;
+esac
+[ "$runner" = none ] || "$here/try-programs.sh" . "$runner"
 # The limit of CPY-SRS-062.
 for program in copy move; do
     [ "$(wc -c < "$program")" -le 5242880 ] || { echo "[ERROR] $program is over 5 MiB" >&2; exit 1; }

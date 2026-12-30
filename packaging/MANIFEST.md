@@ -33,7 +33,7 @@ files need `--yes`. See
 | `SHA256SUMS` | Checksums of all files |
 
 SHA-256 of the source, as in the three package definitions:
-`95bf5fa98a3a95f0e3382c4c224a7dc91c336d3418a2c36c58aaf93c5a0046f5`
+`618b182de72c61bf25be219fbddc1ae5f3e279390fab94ca5dd856370a89c2ed`
 
 ## Provenance
 
