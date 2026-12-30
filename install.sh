@@ -22,7 +22,7 @@ warn() {
 }
 
 error() {
-    echo -e "${RED}[ERROR]${NC} $1"
+    echo -e "${RED}[ERROR]${NC} $1" >&2
     exit 1
 }
 
@@ -41,26 +41,25 @@ detect_platform() {
                 *) error "Unsupported architecture: $arch" ;;
             esac
             ;;
-        Darwin)
-            case "$arch" in
-                x86_64) echo "macos-x86_64" ;;
-                arm64|aarch64) echo "macos-aarch64" ;;
-                *) error "Unsupported architecture: $arch" ;;
-            esac
-            ;;
         *)
-            error "Unsupported OS: $os (Linux and macOS are supported)"
+            error "No programs for $os. With Rust: cargo install --locked --git https://github.com/$REPO copy"
             ;;
     esac
 }
 
-# Get latest release version
-get_latest_version() {
+# Get the tag of the latest release, such as copy-v0.3.0
+get_latest_tag() {
     local api_url="https://api.github.com/repos/$REPO/releases/latest"
+    fetch "$api_url" "$tmp_dir/latest.json"
+    sed -nE 's/.*"tag_name": *"([^"]+)".*/\1/p' "$tmp_dir/latest.json" | head -n 1
+}
+
+# Download $1 to the file $2
+fetch() {
     if command -v curl &> /dev/null; then
-        curl -s "$api_url" | grep '"tag_name":' | sed -E 's/.*"v([^"]+)".*/\1/'
+        curl -fsSL "$1" -o "$2" || error "Failed to download: $1"
     elif command -v wget &> /dev/null; then
-        wget -qO- "$api_url" | grep '"tag_name":' | sed -E 's/.*"v([^"]+)".*/\1/'
+        wget -q "$1" -O "$2" || error "Failed to download: $1"
     else
         error "Neither curl nor wget found. Please install one of them."
     fi
@@ -68,46 +67,34 @@ get_latest_version() {
 
 # Download and install
 install_binaries() {
-    local platform version
+    local platform tag name url bin
 
     platform=$(detect_platform)
     info "Detected platform: $platform"
 
-    version=$(get_latest_version)
-    if [ -z "$version" ]; then
-        error "Failed to get latest version"
-    fi
-    info "Latest version: v$version"
-
-    # Create temporary directory
     tmp_dir=$(mktemp -d)
     trap 'rm -rf "$tmp_dir"' EXIT
+
+    tag=$(get_latest_tag)
+    if [ -z "$tag" ]; then
+        error "Failed to get the latest release"
+    fi
+    info "Latest release: $tag"
+
+    name="copy-$platform"
+    url="https://github.com/$REPO/releases/download/$tag"
+    info "Downloading $url/$name.tar.gz"
+    fetch "$url/SHA256SUMS" "$tmp_dir/SHA256SUMS"
+    fetch "$url/$name.tar.gz" "$tmp_dir/$name.tar.gz"
+    (cd "$tmp_dir" && grep "  $name.tar.gz\$" SHA256SUMS | sha256sum -c - > /dev/null) ||
+        error "The checksum of $name.tar.gz is wrong. Nothing was installed."
+    tar xzf "$tmp_dir/$name.tar.gz" -C "$tmp_dir"
     mkdir -p "$INSTALL_DIR"
-
-    local bin tarball_name download_url
-    for bin in $BINARIES; do
-        tarball_name="${bin}-${platform}.tar.gz"
-        download_url="https://github.com/$REPO/releases/download/v${version}/${tarball_name}"
-        info "Downloading $bin from: $download_url"
-
-        if command -v curl &> /dev/null; then
-            if ! curl -fsSL "$download_url" -o "$tmp_dir/$tarball_name"; then
-                error "Failed to download from: $download_url"
-            fi
-        elif command -v wget &> /dev/null; then
-            if ! wget -q "$download_url" -O "$tmp_dir/$tarball_name"; then
-                error "Failed to download from: $download_url"
-            fi
-        fi
-
-        tar xzf "$tmp_dir/$tarball_name" -C "$tmp_dir"
-    done
 
     # Only now, so that a missing file leaves the old programs in place.
     for bin in $BINARIES; do
-        cp "$tmp_dir/$bin" "$INSTALL_DIR/$bin"
-        chmod +x "$INSTALL_DIR/$bin"
-        info "✓ $bin v$version installed to $INSTALL_DIR/$bin"
+        install -m 755 "$tmp_dir/$name/$bin" "$INSTALL_DIR/$bin"
+        info "✓ $bin installed to $INSTALL_DIR/$bin"
     done
 
     # Check if in PATH

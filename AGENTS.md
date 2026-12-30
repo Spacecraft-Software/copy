@@ -53,8 +53,8 @@ an agent runs them.
 GitHub Actions runs most of these on every pull request to `spacecraft`
 (`.github/workflows/ci.yml`), and a pull request is merged only when they pass.
 CI does not run the pairs of options, the fuzzing, the budgets or the Nix build,
-so run those yourself. Pushing a tag such as `v1.2.3` publishes a release: never
-push upstream's tags.
+so run those yourself. Pushing a tag such as `copy-v1.2.3` publishes a release:
+never do that without the maintainer's go-ahead.
 
 ## Architectural Invariants
 
@@ -126,15 +126,25 @@ Every `unsafe` block needs a `SAFETY` comment, which clippy checks.
 - Integration tests: `tests/intergration.rs`
 - Standalone GNU compatibility scripts: `tests/gnu/`
 - Move binary, engine, and CLI: `src/bin/move.rs`, `src/core/move_op.rs`, `src/cli/move_args.rs`
-- Packaging: `nix/package.nix`, `guix.scm`, `packaging/aur/PKGBUILD`
+- Packaging and the release: `packaging/`, `.github/workflows/release.yml`
 
 ## Release Notes For Agents
 
-Version bumps are manual. Update `Cargo.toml`, `Cargo.lock`, `nix/package.nix`,
-`guix.scm`, `packaging/aur/PKGBUILD`, `packaging/aur/.SRCINFO`, and release
-references in both READMEs. The AUR source tarball hash exists only after the
-GitHub tag is created, so use `SKIP` during the bump and fill the real hash in
-a follow-up commit.
+Our tags are `copy-v1.2.3`; `v1.2.3` is upstream's. To make a release:
+
+1. Set the version in `Cargo.toml`, `Cargo.lock`, `doc/copy.texi`, the READMEs, `SECURITY.md`,
+   and the files in `packaging/`. Give the heading in `CHANGELOG.md` its date.
+2. If `Cargo.lock` changed, take the crates in `packaging/guix.scm` from
+   `guix import crate -f Cargo.lock copy`.
+3. Commit, then run `packaging/check.sh`. It names each file in `packaging/` that
+   lacks the checksum of the source archive. Every later change outside
+   `packaging/` changes that checksum.
+4. Install the three packages in clean environments, and record it in
+   `packaging/MANIFEST.md`. They want an archive that is not published yet, so
+   give it to them first: `nix-store --add-fixed sha256 FILE`, `guix download
+   file://FILE`, or a copy next to `PKGBUILD`. All three still check it.
+   Start the release job by hand for a trial run.
+5. After the merge, and with the maintainer's go-ahead, push a signed tag.
 
 ## Standards Compliance
 

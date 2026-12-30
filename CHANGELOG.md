@@ -1,8 +1,13 @@
 # Changelog
 
-## 0.2.1-copy - unreleased
+## 0.3.0 - 2026-12-30
 
-The `copy` fork, merged with upstream `cpx` 0.2.1.
+The first release of the `copy` fork with `move`, merged with upstream `cpx` 0.2.1.
+Its tag is `copy-v0.3.0`; tags such as `v0.2.1` belong to upstream.
+
+- Packages for Guix, Nix and Arch are under `packaging/`, and install the manual.
+  Releases have static programs for Linux, a bill of materials and checksums, and
+  `install.sh` checks them. There are no programs for macOS, where not all tests pass yet.
 
 - **Breaking:** `copy` and `move` ask before they replace an existing file.
   `--yes` skips the question; `-f`, `-b`, `-u` and config files do not. Without a

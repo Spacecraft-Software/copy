@@ -8,11 +8,17 @@
   };
 
   outputs = { self, nixpkgs, flake-utils }:
-    # copy is Linux-only (it uses copy_file_range), so only expose Linux systems.
+    let
+      # The checked-out files. The release is packaging/default.nix alone.
+      package = pkgs: pkgs.callPackage ./packaging/default.nix {
+        inherit pkgs;
+        src = self;
+      };
+    in
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (system:
       let
         pkgs = import nixpkgs { inherit system; };
-        copy = pkgs.callPackage ./nix/package.nix { };
+        copy = package pkgs;
       in
       {
         packages.default = copy;
@@ -30,8 +36,6 @@
       })
     // {
       # Usable from other flakes: inputs.copy.overlays.default
-      overlays.default = final: _prev: {
-        copy = final.callPackage ./nix/package.nix { };
-      };
+      overlays.default = final: _prev: { copy = package final; };
     };
 }

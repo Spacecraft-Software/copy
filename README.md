@@ -49,16 +49,18 @@ This needs [Rust](https://rustup.rs) 1.88 or later, and installs `copy` and `mov
 cargo install --locked --git https://github.com/Spacecraft-Software/copy copy
 ```
 
-> **Do not use `install.sh` yet.** It installs the newest release, v0.1.5. That
-> release has no `move`, and its `copy` overwrites files without asking.
-
-### Arch Linux (AUR)
-A first-party PKGBUILD lives in [`packaging/aur/`](packaging/aur/). Build and install it from a checkout:
+Without Rust, this installs the programs of the newest release to `~/.local/bin`,
+after a check of their checksum:
 ```bash
-cd packaging/aur && makepkg -si
+curl -fsSL https://raw.githubusercontent.com/Spacecraft-Software/copy/spacecraft/install.sh | bash
 ```
-> An official AUR upload will track this PKGBUILD. (The older community `cpx-copy` package predates the rename.)
 
+### Arch Linux
+Build and install the [`PKGBUILD`](packaging/PKGBUILD) from a checkout:
+```bash
+cd packaging && makepkg -si
+```
+It is not in the AUR. (The `cpx-copy` package there is an older program.)
 
 ### Nix / NixOS
 This repo is a flake. Run or install `copy` straight from GitHub:
@@ -70,12 +72,10 @@ For a dev shell with the Rust toolchain, run `nix develop`.
 
 
 ### GNU Guix
-A [`guix.scm`](guix.scm) is provided. Guix builds offline, so vendor the crates once, then build:
 ```bash
-cargo vendor guix/vendor
-guix build -f guix.scm
+guix package -f packaging/guix.scm
 ```
-(Needs a Guix `rust` ≥ 1.88 for edition 2024.)
+This needs a Guix with Rust 1.88 or newer.
 
 ### Optional SELinux Support
 
@@ -93,20 +93,20 @@ copy --version
 
 ### Pre-built Binaries
 
-Prebuilt Linux binaries are attached to each [release](https://github.com/Spacecraft-Software/copy/releases). The newest release is **v0.1.5**. It is older than this page: it has no `move`, and its `copy` overwrites files without asking.
+Each [release](https://github.com/Spacecraft-Software/copy/releases) has `copy`, `move` and the manual for Linux. The programs are static, so they run on every distribution.
 
-| Target | Asset |
+| Processor | File |
 |--------|-------|
-| x86_64 (glibc) | `copy-linux-x86_64.tar.gz` |
-| x86_64 (musl, static) | `copy-linux-x86_64-musl.tar.gz` |
-| aarch64 | `copy-linux-aarch64.tar.gz` |
-| armv7 | `copy-linux-armv7.tar.gz` |
+| x86_64 | `copy-linux-x86_64-musl.tar.gz` |
+| aarch64 | `copy-linux-aarch64-musl.tar.gz` |
+| armv7 | `copy-linux-armv7-musl.tar.gz` |
 
 ```bash
-# Example: x86_64 (glibc)
-curl -fsSL https://github.com/Spacecraft-Software/copy/releases/download/v0.1.5/copy-linux-x86_64.tar.gz | tar xz
-./copy --version
+curl -fsSL https://github.com/Spacecraft-Software/copy/releases/download/copy-v0.3.0/copy-linux-x86_64-musl.tar.gz | tar xz
+./copy-linux-x86_64-musl/copy --version
 ```
+
+`SHA256SUMS` in the release has the checksums. Releases up to v0.1.5 can lose data: do not use them.
 
 ## Quick Start
 
@@ -377,7 +377,7 @@ Key options: `-t/--target-directory`, `--yes`, `-i/--interactive`, `-f/--force`,
 | Platform | Status | Notes |
 |----------|--------|-------|
 | **Linux** | ✅ Supported | copy_file_range fast path (kernel 4.5+), hole-preserving sparse copies |
-| macOS | 🧪 Experimental | compiles and passes the unit/integration tests in CI; not functionally tested on real hardware. Binaries are on the releases page, feedback welcome |
+| macOS | 🧪 Experimental | no programs in the releases: build it with `cargo install`. The tests run on Macs in CI, but not all of them pass there yet |
 | Windows | 🔄 Planned | To be released |
 
 ## Quick Start for Developers
@@ -397,7 +397,7 @@ cargo run -- -r test_data/ test_dest/
 
 ## Tests
 
-All 68 tests of the [GNU coreutils cp test suite](https://github.com/coreutils/coreutils/tree/master/tests/cp) are ported as independent reimplementations under [tests/gnu](tests/gnu) and run in CI: 49 pass, 10 are documented differences from GNU cp, 9 need root/SELinux or options copy does not have. See [docs/gnu-compat.md](docs/gnu-compat.md).
+The tests of the [GNU coreutils cp test suite](https://github.com/coreutils/coreutils/tree/master/tests/cp) are ported as independent reimplementations under [tests/gnu](tests/gnu) and run in CI: 51 of 70 scripts pass, 9 are documented differences from GNU cp, 10 need root/SELinux or options copy does not have. See [docs/gnu-compat.md](docs/gnu-compat.md).
 
 ```bash
 cargo build --release
