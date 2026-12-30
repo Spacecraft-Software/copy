@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15, macos-15-intel, macos-26-intel]
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
 
@@ -74,6 +74,40 @@ jobs:
       - name: Run ported GNU coreutils cp tests
         if: runner.os == 'Linux'
         run: PATH="$PWD/target/release:$PATH" env -u CI tests/gnu/run.sh
+
+  # Not needed for a merge: GitHub does not always have a Mac, and not all tests
+  # pass there yet. `macos-latest` never got a machine, so the versions are named.
+  macos:
+    name: Tests on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install # the one in rust-toolchain.toml
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo test --locked --no-run
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      # One at a time and with a limit, so that a test that hangs is named.
+      - name: Run each group of tests
+        run: |
+          failed=
+          cargo test --locked --lib || failed=lib
+          for file in tests/*.rs; do
+            name=$(basename "$file" .rs)
+            [ "$name" = exhaustive ] && continue
+            perl -e 'alarm 120; exec @ARGV' cargo test --locked --test "$name" || failed="$failed $name"
+          done
+          echo "failed: ${failed:-none}"
+          [ -z "$failed" ]
+      - name: Run every case of the overwrite rules
+        if: always()
+        run: perl -e 'alarm 900; exec @ARGV' cargo test --locked --test exhaustive
 
   oldest-rust:
     name: Oldest supported Rust

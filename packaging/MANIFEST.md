@@ -31,7 +31,7 @@ need `--yes`. Exit codes and the output under agents and CI jobs changed too. Se
 | `SHA256SUMS` | Checksums of all files |
 
 SHA-256 of the source, as in the three package definitions:
-`2d5eac2c701d76549359e6a315b60dab4e4f117ffec9ebd9ebd1182be26263b3`
+`49912e04b740a97a40e9e5d6e1a6b2371cb5dfb8703f0064a16edc237920d1c1`
 
 ## Provenance
 
@@ -78,7 +78,7 @@ used and removed again: ask before overwriting, copy with `--verify`, move.
 
 ## Known issues
 
-- macOS: not tested, and there are no programs for it. Access control lists are
+- macOS: not ready. Not all tests pass on it, and there are no programs for it. Access control lists are
   not carried over there.
 - `copy --verify` needs free space for a second copy of each file it replaces.
 - Differences from GNU `cp`: `docs/gnu-compat.md`.
