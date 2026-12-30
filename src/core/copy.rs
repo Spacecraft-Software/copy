@@ -933,7 +933,7 @@ fn write_file(
         {
             const CHUNK: usize = 4 * 1024 * 1024;
             let bars = [overall_pb, file_pb.as_ref()];
-            if copy_sparse(
+            let done = copy_sparse(
                 src_file,
                 &dest_file,
                 file_size,
@@ -941,7 +941,12 @@ fn write_file(
                 bars,
                 options,
                 copy_through_buffer,
-            )? {
+            );
+            if done.is_err() && options.abort.load(Ordering::Relaxed) {
+                drop(dest_file);
+                return Err(discard_incomplete(destination, &options.reporter));
+            }
+            if done? {
                 finish_file_bar(multi, file_pb);
                 finish_file(source, destination, file_mode, keep, options)?;
                 update_progress(overall_pb, completed_files, total_files, options);

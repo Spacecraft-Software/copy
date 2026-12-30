@@ -93,9 +93,14 @@ pub fn fast_copy(
             [overall_pb, file_pb],
             options,
             copy_range,
-        )? {
-            true => Ok(FastCopy::Done),
-            false => Ok(rewind(src_file, dest_file)?),
+        ) {
+            Ok(true) => Ok(FastCopy::Done),
+            Ok(false) => Ok(rewind(src_file, dest_file)?),
+            Err(_) if options.abort.load(Ordering::Relaxed) => {
+                drop(dest_file);
+                Err(discard_incomplete(destination, &options.reporter))
+            }
+            Err(error) => Err(error),
         };
     }
 
@@ -124,6 +129,9 @@ pub fn fast_copy(
                 }
             }
             Err(_) => {
+                for bar in [overall_pb, file_pb].into_iter().flatten() {
+                    bar.dec(total_copied); // the other way counts again
+                }
                 return Ok(rewind(src_file, dest_file)?);
             }
         }
