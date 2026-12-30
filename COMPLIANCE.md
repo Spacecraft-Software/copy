@@ -63,7 +63,6 @@ matrix is written to `target/tmp/traceability.md`. Results of 2026-12-30:
 | §21.5 Validation | The needs have not been tried on an installed package | M8 |
 | §22.2 Budgets before the code | Declared before they were measured, but after the code was written. The program files have 18% and 20% left, which is amber | Not planned |
 | §22.4 Budgets in CI | Measured by hand; the machines of GitHub differ from run to run | Not planned |
-| §24 `jwalk` | Unmaintained since 2026-08; see `DEPENDENCIES.md` | Not planned |
 | §24.2 Pinned toolchain | `flake.lock` pins the compiler of the Nix build only | M8 |
 | §5.5 Packaging | Only the Arch package is under `packaging/`, and only the Nix package has been built and tested | M8 |
 | §24.3 Bill of materials, §25 Baselines and release manifest | None | M8 |

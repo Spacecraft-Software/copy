@@ -411,6 +411,6 @@ GPL-3.0-or-later.
 
 Inspired by `ripgrep`, `fd`, and the modern Rust CLI ecosystem.
 
-Built with: [clap](https://github.com/clap-rs/clap), [indicatif](https://github.com/console-rs/indicatif), [rayon](https://github.com/rayon-rs/rayon), [jwalk](https://github.com/Byron/jwalk), and more.
+Built with: [clap](https://github.com/clap-rs/clap), [indicatif](https://github.com/console-rs/indicatif), [rayon](https://github.com/rayon-rs/rayon), [ignore](https://github.com/BurntSushi/ripgrep/tree/master/crates/ignore), and more.
 
 ---

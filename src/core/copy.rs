@@ -89,7 +89,7 @@ fn report(options: &CopyOptions, action: Action, from: &Path, to: &Path, overwri
     );
 }
 
-fn execute_copy(plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
+fn execute_copy(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
     if plan.skipped_files > 0 {
         let message = match plan.skipped_files {
             1 => "skipping 1 file that is already copied".to_string(),
@@ -100,13 +100,8 @@ fn execute_copy(plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
             .message(Severity::Ok, "ALREADY_COPIED", &message, None);
         options.reporter.skipped(plan.skipped_files);
     }
-    if options.reporter.is_dry_run() {
-        return preview(plan, options);
-    }
-    let special_files = plan.special_files.clone();
-    run_plan(plan, options)?;
-    // Copying the rest is useful, but exit status 0 would claim a full copy.
-    let left_out = special_files.iter().map(|path| {
+    let mut left_out = std::mem::take(&mut plan.unlisted);
+    left_out.extend(plan.special_files.iter().map(|path| {
         CopyError::path(
             path,
             io::Error::new(
@@ -114,8 +109,21 @@ fn execute_copy(plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
                 "sockets and device nodes are not copied",
             ),
         )
-    });
-    CopyError::all(left_out.collect(), usize::MAX)
+    }));
+    let result = if options.reporter.is_dry_run() {
+        preview(plan, options)
+    } else {
+        run_plan(plan, options)
+    };
+    // Copying the rest is useful, but exit status 0 would claim a full copy.
+    match result {
+        Ok(()) => CopyError::all(left_out, usize::MAX),
+        Err(CopyError::Several(mut errors)) => {
+            errors.append(&mut left_out);
+            Err(CopyError::Several(errors))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// `--dry-run`: report every step of `plan` without carrying it out.
