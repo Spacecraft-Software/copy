@@ -145,7 +145,8 @@ Our tags are `copy-v1.2.3`; `v1.2.3` is upstream's. To make a release:
    `packaging/MANIFEST.md`. They want an archive that is not published yet, so
    give it to them first: `nix-store --add-fixed sha256 FILE`, `guix download
    file://FILE`, or a copy next to `PKGBUILD`. All three still check it.
-   Start the release job by hand for a trial run.
+   Start the release job by hand for a trial run, and see that the programs ran on an
+   ARM Mac: publishing does not wait for that.
 5. After the merge, and with the maintainer's go-ahead, push a signed tag.
 
 ## Standards Compliance

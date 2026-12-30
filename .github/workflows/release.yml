@@ -105,7 +105,6 @@ jobs:
           if-no-files-found: error
 
   # Both on one machine, because GitHub rarely has a Mac with an ARM processor.
-  # .github/workflows/ci.yml runs the tests on such a Mac when there is one.
   macos:
     name: Programs for macOS
     needs: source
@@ -133,6 +132,23 @@ jobs:
           name: programs-macos
           path: target/release-files/copy-macos-*
           if-no-files-found: error
+
+  # The release does not wait for this, so look at it in the trial run.
+  macos-arm:
+    name: Try the programs on an ARM Mac
+    needs: macos
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: programs-macos
+      - run: |
+          tar xzf copy-macos-aarch64.tar.gz
+          packaging/try-programs.sh copy-macos-aarch64
 
   publish:
     name: Checksums and release

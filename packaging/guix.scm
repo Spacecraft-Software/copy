@@ -358,7 +358,7 @@
                          "/releases/download/copy-v" version
                          "/copy-" version ".tar.gz"))
      (sha256
-      (base32 "1g4i8ixbaw9xgdfsmy16nvg4pr1gb7ibm8pbsb5f0nmmv5bd6kqp"))))
+      (base32 "1pw1fyq1ld7g46xvwlmvkiafyknds7pmh2kyzjhhy9s99msbdcfj"))))
   (build-system cargo-build-system)
   (arguments
    (list

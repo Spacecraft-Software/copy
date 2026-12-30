@@ -157,7 +157,8 @@ mod tests {
     use std::os::unix::fs::{FileExt, MetadataExt};
     use tempfile::TempDir;
 
-    const SIZE: u64 = 16 << 20;
+    /// APFS may store a much smaller file without holes.
+    const SIZE: u64 = 64 << 20;
 
     /// `a`, with a hole before and after its data, and an empty `b`.
     fn fixture() -> (TempDir, File, File) {
