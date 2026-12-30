@@ -334,7 +334,8 @@ fn dest_is_up_to_date(destination: &Path, src_metadata: &Metadata) -> bool {
 }
 
 /// `--resume`: the destination has the same content as the source. The times of
-/// the files prove nothing about that, so both are read.
+/// the files prove nothing about that, so both are read. A pipe or a device is
+/// never the same: reading it here would use up the data to copy.
 pub fn should_skip_file(source: &Path, destination: &Path) -> io::Result<bool> {
     let dest_metadata = match std::fs::metadata(destination) {
         Ok(meta) => meta,
@@ -343,7 +344,8 @@ pub fn should_skip_file(source: &Path, destination: &Path) -> io::Result<bool> {
 
     let src_metadata = std::fs::metadata(source)?;
 
-    if dest_metadata.len() != src_metadata.len() {
+    let are_files = src_metadata.is_file() && dest_metadata.is_file();
+    if !are_files || dest_metadata.len() != src_metadata.len() {
         return Ok(false);
     }
 

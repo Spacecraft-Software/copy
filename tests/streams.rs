@@ -20,8 +20,13 @@ fn fixture() -> TempDir {
 }
 
 fn copy_pipe(dir: &Path) -> Child {
+    copy_pipe_with(dir, &["--yes"])
+}
+
+fn copy_pipe_with(dir: &Path, options: &[&str]) -> Child {
     Command::new(env!("CARGO_BIN_EXE_copy"))
-        .args(["--yes", "pipe", "out"])
+        .args(options)
+        .args(["pipe", "out"])
         .env("HOME", "/nonexistent")
         .env("XDG_CONFIG_HOME", "/nonexistent")
         .current_dir(dir)
@@ -64,6 +69,34 @@ fn the_destination_is_left_alone_until_the_pipe_has_data() {
     fs::write(dir.path().join("pipe"), "late").expect("write");
     assert!(child.wait().expect("wait").success());
     assert_eq!(read(), "late");
+}
+
+/// The plan compared the content of the pipe with an empty file, and so used up
+/// what there was to copy.
+#[test]
+fn resume_does_not_read_a_pipe_before_the_copy() {
+    // Verifies: CPY-SRS-014
+    let dir = fixture();
+    let out = dir.path().join("out");
+    fs::write(&out, "").expect("write");
+    let mut child = copy_pipe_with(dir.path(), &["--yes", "--resume"]);
+    let pipe = dir.path().join("pipe");
+    let writer = std::thread::spawn(move || fs::write(pipe, "data"));
+
+    let mut status = None;
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(100));
+        status = child.try_wait().expect("wait");
+        if status.is_some() {
+            break;
+        }
+    }
+    if status.is_none() {
+        child.kill().expect("kill");
+    }
+    assert!(status.is_some_and(|status| status.success()), "{status:?}");
+    writer.join().expect("join").expect("write");
+    assert_eq!(fs::read_to_string(out).expect("read"), "data");
 }
 
 #[test]
