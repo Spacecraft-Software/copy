@@ -78,7 +78,7 @@ the records again before each release.
 
 ## `xxhash-rust`
 
-- **Purpose:** Compares the content of files for `--resume`
+- **Purpose:** Compares the content of files for `--resume` and `--verify`
 - **Provenance:** DoumanAsh/xxhash-rust, one maintainer; BSL-1.0
 - **Maintenance:** 0.8.15 in use. Newest: 0.8.21 on 2026-11-15, 6 releases in a year; active
 - **Security history:** None
@@ -89,14 +89,14 @@ the records again before each release.
 
 ## `nix`
 
-- **Purpose:** `poll` for questions and pipes, and `copy_file_range`; in tests also pseudo-terminals and signals
+- **Purpose:** `poll` for questions and pipes, `copy_file_range`, and `syncfs` and `posix_fadvise` to get data to the storage and read it back; in tests also pseudo-terminals and signals
 - **Provenance:** nix-rust/nix, by several maintainers; MIT
 - **Maintenance:** 0.30.1 in use. Newest: 0.32.0 on 2026-11-17, 6 releases in a year; active
 - **Security history:** RUSTSEC-2021-0119, memory corruption in `getgrouplist`; fixed in four release lines. We do not call it
-- **Unsafe code:** 838 uses, one per system call. The two that we call are load-bearing
+- **Unsafe code:** 838 uses, one per system call. The four that we call are load-bearing
 - **Weight:** 3
 - **Alternatives:** `rustix`, which is just as good; `libc` would put the unsafe code here
-- **Exit plan:** Move to `rustix`; two calls
+- **Exit plan:** Move to `rustix`; four calls
 
 ## `num_cpus`
 

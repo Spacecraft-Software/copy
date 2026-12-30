@@ -137,7 +137,7 @@ and Enter means no. `--yes` skips the question; `-f`, `-b`, `-u` and config file
 do not. With no terminal, or under an agent or CI job, they stop with exit code 2
 before changing anything. Scripts that overwrite files need `--yes`.
 
-`-p`, `-s`, `-b` and `--reflink` take their optional value only with `=`, as in `-p=all`.
+`-p`, `-s`, `-b`, `--reflink` and `--verify` take their optional value only with `=`, as in `-p=all`.
 
 ```
 copy [OPTIONS] <SOURCE>... <DESTINATION>
@@ -184,6 +184,11 @@ Backup and Reflink:
   -b, --backup[=MODE]      Backup existing files [none|simple|numbered|existing]
       --reflink[=WHEN]     CoW copy if supported [auto|always|never]
 
+Verification:
+      --verify[=ALGORITHM] Read each copy and its source again and compare checksums
+                           [xxh3|md5|sha1|sha224|sha256|sha384|sha512|sha3-256|
+                           sha3-512|blake2b|blake3|sm3|xxh64|xxh128]
+
 Configuration:
       --config <PATH>      Use custom config file
       --no-config          Ignore all config files
@@ -205,6 +210,22 @@ Other:
   -h, --help               Print help information
   -V, --version            Print version information
 ```
+
+## Checking copies
+
+`--verify` reads every copied file and its source again and compares checksums.
+A difference is an error, and `move` then keeps the source.
+
+```bash
+copy -r --verify photos/ /mnt/backup/          # XXH3, built in and fastest
+move --verify=sha256 disk.img /mnt/archive/    # with sha256sum
+```
+
+All algorithms but `xxh3` need a program that is installed, such as `sha256sum`,
+`b2sum`, `b3sum`, `cksum`, `xxhsum` or `openssl`. If there is none, `copy` and
+`move` say which algorithms this system has, and change nothing. Named pipes and
+devices cannot be read twice, so they are refused. A `move` on one file system
+only renames, so there is nothing to compare.
 
 ## Scripts and agents
 
@@ -322,7 +343,7 @@ move -b src dst      # back up an existing destination
 move -e '*.log' -p project/ /mnt/backup/project/
 ```
 
-Key options: `-t/--target-directory`, `--yes`, `-i/--interactive`, `-f/--force`, `-n/--no-clobber`, `-u/--update`, `-b/--backup`, `-v/--verbose`, and on the cross-device fallback `-j`, `--reflink`, `-e/--exclude`, `-p/--preserve`. Run `move --help` for the full reference. Both `copy` and `move` are installed together by every install method above.
+Key options: `-t/--target-directory`, `--yes`, `-i/--interactive`, `-f/--force`, `-n/--no-clobber`, `-u/--update`, `-b/--backup`, `-v/--verbose`, and on the cross-device fallback `-j`, `--reflink`, `--verify`, `-e/--exclude`, `-p/--preserve`. Run `move --help` for the full reference. Both `copy` and `move` are installed together by every install method above.
 
 ## Performance
 

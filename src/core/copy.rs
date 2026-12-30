@@ -19,6 +19,7 @@ use crate::utility::preprocess::{
 };
 use crate::utility::preserve::{self, PreserveAttr};
 use crate::utility::progress_bar::{ProgressBarStyle, SpokenProgress};
+use crate::utility::verify::Verifier;
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 use std::collections::HashSet;
 use std::io::{self, Read, Write};
@@ -113,7 +114,12 @@ fn execute_copy(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
     let result = if options.reporter.is_dry_run() {
         preview(plan, options)
     } else {
-        run_plan(plan, options)
+        let result = run_plan(plan, options);
+        if let Some(message) = options.verify.as_ref().and_then(Verifier::summary) {
+            let reporter = &options.reporter;
+            reporter.message(Severity::Ok, "VERIFIED", &message, None);
+        }
+        result
     };
     // Copying the rest is useful, but exit status 0 would claim a full copy.
     match result {
@@ -187,6 +193,9 @@ fn preview(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
             continue;
         }
         refuse_same_file(&task.source, &task.destination, options)?;
+        if let Some(verifier) = &options.verify {
+            verifier.refuse_streams(&task.source, &task.destination)?;
+        }
         reporter.record(
             &Record {
                 action: Action::Copy,
@@ -484,6 +493,10 @@ fn copy_core(
         return Ok(overwrites);
     }
 
+    if let Some(verifier) = &options.verify {
+        verifier.refuse_streams(source, destination)?;
+    }
+
     // Refuse to copy a file onto itself (also via a symlink or hard link to
     // it): the destination would be truncated before it is read. GNU cp
     // allows it only with --force --backup, where the backup becomes the source.
@@ -578,6 +591,7 @@ fn copy_core(
                         pb.inc(file_size);
                     }
                     update_progress(overall_pb, completed_files, total_files, options);
+                    verify(source, destination, options)?;
                     if options.preserve != PreserveAttr::none() {
                         preserve::apply_preserve_attrs(source, destination, options.preserve)
                             .map_err(CopyError::from)?;
@@ -713,7 +727,16 @@ fn copy_core(
     Ok(overwrites)
 }
 
-/// Apply preserved attributes, then drop the owner-write bit added at
+/// `--verify`, before the attributes: they can take the right to read away, and
+/// reading changes the access time.
+fn verify(source: &Path, destination: &Path, options: &CopyOptions) -> CopyResult<()> {
+    match &options.verify {
+        Some(verifier) => verifier.compare(source, destination, &options.abort),
+        None => Ok(()),
+    }
+}
+
+/// Verify, apply preserved attributes, then drop the owner-write bit added at
 /// creation when the source did not have it (mode & !umask, like GNU cp).
 fn finish_file(
     source: &Path,
@@ -721,6 +744,7 @@ fn finish_file(
     file_mode: u32,
     options: &CopyOptions,
 ) -> CopyResult<()> {
+    verify(source, destination, options)?;
     if options.preserve != PreserveAttr::none() {
         preserve::apply_preserve_attrs(source, destination, options.preserve)
             .map_err(CopyError::from)?;
@@ -841,6 +865,7 @@ mod tests {
             attributes_only: false,
             remove_destination: false,
             reflink: None,
+            verify: None,
             parents: false,
             parallel: 1,
             exclude_rules: None,

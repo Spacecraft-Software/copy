@@ -3,6 +3,7 @@
 
 use super::exclude::should_exclude;
 use super::helper::with_parents;
+use super::verify::xxh3;
 use crate::cli::args::{CopyOptions, FollowSymlink, SymlinkMode};
 use crate::error::{CopyError, CopyResult};
 use crate::report::Severity;
@@ -11,8 +12,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, mpsc};
-use xxhash_rust::xxh3::Xxh3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SymlinkKind {
@@ -312,20 +313,7 @@ fn symlink_kind_from_mode(source: &Path, mode: SymlinkMode) -> SymlinkKind {
 }
 
 fn calculate_checksum(path: &Path) -> io::Result<u64> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = Xxh3::new();
-    let mut buffer = vec![0u8; 128 * 1024];
-
-    loop {
-        let bytes_read = file.read(&mut buffer)?;
-        if bytes_read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..bytes_read]);
-    }
-
-    Ok(hasher.digest())
+    xxh3(std::fs::File::open(path)?, &AtomicBool::new(false))
 }
 
 /// `-u/--update`: the destination exists and is at least as new as the source.

@@ -117,7 +117,7 @@ const FORMS: [Form; 3] = [Form::Plain, Form::Into, Form::Several];
 
 const CONSENTS: [&str; 4] = ["", "--yes", "-n", "--dry-run"];
 
-const COPY_OPTIONS: [&str; 15] = [
+const COPY_OPTIONS: [&str; 16] = [
     "",
     "-f",
     "-b",
@@ -133,9 +133,10 @@ const COPY_OPTIONS: [&str; 15] = [
     "--attributes-only",
     "--parents",
     "-e=x",
+    "--verify",
 ];
 
-const MOVE_OPTIONS: [&str; 5] = ["", "-f", "-b", "-u", "-e=x"];
+const MOVE_OPTIONS: [&str; 6] = ["", "-f", "-b", "-u", "-e=x", "--verify"];
 
 #[derive(Debug, Clone, Copy)]
 struct Case {

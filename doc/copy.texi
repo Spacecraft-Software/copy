@@ -56,6 +56,7 @@ Maintained by Mohamed Hammad
 * Introduction::        What the programs do.
 * Copying::             Using @command{copy}.
 * Moving::              Using @command{move}.
+* Checking::            Comparing checksums after a copy.
 * Overwriting::         When the programs ask, and how to answer.
 * Scripts and Agents::  Output for programs, and exit codes.
 * Configuration::       Setting defaults.
@@ -129,6 +130,9 @@ Keep @code{mode}, @code{ownership}, @code{timestamps}, @code{links},
 Make symbolic links, or hard links, instead of copies.
 @item -j @var{n}
 Work on @var{n} files at once.  The default is 4.
+@item --verify
+@itemx --verify=@var{algorithm}
+Check each copy.  @xref{Checking}.
 @item --dry-run
 Show what would be done, and change nothing.
 @end table
@@ -150,11 +154,68 @@ move @var{option}@dots{} -t @var{directory} @var{source}@dots{}
 
 On one file system, @command{move} renames, which takes no time and cannot stop
 halfway.  Between file systems it copies first.  The source is removed only after
-the whole copy is in place, so an interruption leaves you with the source.
+the whole copy is in place and written to the storage, so neither an interruption
+nor a power failure loses both.
+
+What changes or appears in the source during such a move is not removed.
+@command{move} names it and fails.
 
 With @option{--exclude}, the paths that match stay in the source directory.
 
 A directory at the destination is never replaced unless it is empty.
+
+@node Checking
+@chapter Checking Copies
+
+@cindex checksums
+@cindex verification
+@example
+copy -r --verify photos/ /mnt/backup/
+move --verify=sha256 disk.img /mnt/archive/
+@end example
+
+With @option{--verify}, each file is written to the storage, and then the source
+and the copy are read again and their checksums compared.  If they differ, the
+program fails.  @command{copy} leaves the wrong copy there; @option{--resume}
+replaces it.  @command{move} removes it and keeps the source.
+
+Without a name the algorithm is @code{xxh3}, which is built in and the fastest.
+It finds damage, but does not protect against somebody who changes files on
+purpose.  The others run a program of the system:
+
+@table @code
+@item md5
+@itemx sha1
+@itemx sha224
+@itemx sha256
+@itemx sha384
+@itemx sha512
+@command{md5sum}, @command{sha256sum} and so on, @command{shasum} or
+@command{openssl}
+@item sha3-256
+@itemx sha3-512
+@itemx sm3
+a new @command{cksum}, or @command{openssl}
+@item blake2b
+@command{b2sum}, @command{cksum} or @command{openssl}
+@item blake3
+@command{b3sum}
+@item xxh64
+@itemx xxh128
+@command{xxh64sum}, @command{xxh128sum} or @command{xxhsum}
+@end table
+
+Each program must first give the right checksum of no data.  If none does, the
+exit code is 2, nothing is changed, and the message names the algorithms that this
+system has.
+
+On Linux the copy is dropped from memory before it is read, so that it comes from
+the storage.  Not every file system does that, and a disk has a memory of its own.
+
+A named pipe or a device cannot be read twice and is refused.  With
+@option{--link}, @option{--symbolic-link} or @option{--attributes-only} there is
+no copy to check, so they cannot be combined.  A move on one file system only
+renames, and checks nothing.
 
 @node Overwriting
 @chapter Overwriting
@@ -366,8 +427,13 @@ init} writes the user's configuration file.  Used by: backup scripts.
 The crate exposes modules so that both programs and the tests can share them.
 Nothing else is meant to use them.
 
-@item Network and other processes
-None.  The programs open no connection and start no other program.
+@item Network
+None.  The programs open no connection.
+
+@item Other programs, version 1, stable
+Only @option{--verify} with an algorithm other than @code{xxh3} starts programs:
+those that @ref{Checking} names, found through @env{PATH}.  They get the file on
+standard input, never its name.  Used by: users who need a certain algorithm.
 @end table
 
 @node Index

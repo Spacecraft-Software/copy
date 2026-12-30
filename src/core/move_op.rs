@@ -8,11 +8,12 @@
 //! the shared copy engine and then removes whatever was successfully copied.
 
 // Implements: CPY-SRS-021, CPY-SRS-022, CPY-SRS-023, CPY-SRS-024, CPY-SRS-036
-// Implements: CPY-SRS-037, CPY-SRS-038
+// Implements: CPY-SRS-037, CPY-SRS-038, CPY-SRS-071, CPY-SRS-075
 
 use crate::cli::args::BackupMode;
 use crate::cli::move_args::MoveOptions;
 use crate::core::copy::copy;
+use crate::core::inventory::{Inventory, flush_one};
 use crate::error::{CopyError, CopyResult};
 use crate::report::{Action, Record, Severity};
 use crate::utility::backup::{create_backup, generate_backup_path};
@@ -187,7 +188,7 @@ fn move_one(
         }
     }
 
-    move_via_copy(source, &target, is_dir, may_replace, options)?;
+    move_via_copy(source, &target, may_replace, options)?;
     Ok(true)
 }
 
@@ -296,13 +297,10 @@ fn is_on_other_device(source: &Path, target: &Path) -> bool {
 fn move_via_copy(
     source: &Path,
     target: &Path,
-    is_dir: bool,
     may_replace: bool,
     options: &MoveOptions,
 ) -> CopyResult<()> {
-    // The copy engine skips sockets and device nodes, so removing the source
-    // afterwards would lose them.
-    refuse_special_files(source)?;
+    let inventory = Inventory::take(source, options.exclude_rules.as_ref())?;
 
     let dest_parent = target
         .parent()
@@ -311,7 +309,7 @@ fn move_via_copy(
     let staging = unique_staging_dir(dest_parent);
     std::fs::create_dir(&staging).map_err(|error| CopyError::path(dest_parent, error))?;
 
-    let placed = place_via_staging(source, target, &staging, may_replace, options);
+    let placed = place_via_staging(&inventory, source, target, &staging, may_replace, options);
     // On success the staging directory is empty. On failure it holds only
     // copies, so a failed cleanup loses nothing and must not hide the cause.
     if let Err(error) = std::fs::remove_dir_all(&staging) {
@@ -327,16 +325,25 @@ fn move_via_copy(
     }
     placed?;
 
-    if is_dir {
-        if options.exclude_rules.is_some() {
-            // Excluded entries were never copied; delete only what reached the
-            // target and prune directories that became empty, leaving the rest.
-            remove_moved_sources(source, target)?;
-        } else {
-            std::fs::remove_dir_all(source).map_err(|error| source_kept(source, target, &error))?;
-        }
-    } else {
-        std::fs::remove_file(source).map_err(|error| source_kept(source, target, &error))?;
+    // The rename must be on the storage too before the source goes.
+    flush_one(dest_parent).map_err(|error| source_kept(source, target, &error))?;
+    let left = inventory
+        .delete()
+        .map_err(|error| source_kept(source, target, &error))?;
+    if let Some(first) = left.first() {
+        let reason = format!(
+            "copied, but {} changed or appeared during the move and was kept in the source",
+            match left.len() {
+                1 => format!("`{}`", first.display()),
+                count => format!("`{}` and {} more", first.display(), count - 1),
+            }
+        );
+        return Err(CopyError::refused(
+            source,
+            target,
+            io::ErrorKind::Other,
+            reason,
+        ));
     }
 
     report_moved(options, Action::CopyAndRemove, source, target, may_replace);
@@ -345,6 +352,7 @@ fn move_via_copy(
 
 /// Copy `source` into `staging` and rename the result to `target`.
 fn place_via_staging(
+    inventory: &Inventory,
     source: &Path,
     target: &Path,
     staging: &Path,
@@ -358,14 +366,14 @@ fn place_via_staging(
         .ok_or_else(|| CopyError::InvalidSource(source.to_path_buf()))?;
     let staged = staging.join(name);
 
+    inventory.verify(&staged)?;
+    inventory
+        .flush(&staged)
+        .map_err(|error| CopyError::from(error).at(source, target))?;
+
     // A user interrupt during the copy must not delete the source.
     if options.abort.load(Ordering::Relaxed) {
         return Err(CopyError::interrupted());
-    }
-    // With excludes, only entries that reached the target are removed later.
-    // Without them the whole source goes, so prove that all of it arrived.
-    if options.exclude_rules.is_none() {
-        verify_copied(source, &staged)?;
     }
 
     // The copy may have taken long enough for a file to appear at the target.
@@ -373,56 +381,6 @@ fn place_via_staging(
         return Err(conflict(source, target, APPEARED));
     }
     std::fs::rename(&staged, target).map_err(|error| CopyError::from(error).at(source, target))
-}
-
-/// Fail unless every entry under `source` has a counterpart under `copied` of
-/// the same type, and every regular file the same length.
-fn verify_copied(source: &Path, copied: &Path) -> CopyResult<()> {
-    let expected = std::fs::symlink_metadata(source).map_err(CopyError::Io)?;
-    let matches = std::fs::symlink_metadata(copied).is_ok_and(|found| {
-        found.file_type() == expected.file_type()
-            && (!expected.is_file() || found.len() == expected.len())
-    });
-    if !matches {
-        return Err(CopyError::refused(
-            source,
-            copied,
-            io::ErrorKind::Other,
-            "the copy is incomplete; source kept",
-        ));
-    }
-    if expected.is_dir() {
-        for entry in std::fs::read_dir(source).map_err(CopyError::Io)? {
-            let entry = entry.map_err(CopyError::Io)?;
-            verify_copied(&entry.path(), &copied.join(entry.file_name()))?;
-        }
-    }
-    Ok(())
-}
-
-/// Fail if `path` is, or contains, something other than a file, directory,
-/// symlink or FIFO.
-fn refuse_special_files(path: &Path) -> CopyResult<()> {
-    use std::os::unix::fs::FileTypeExt;
-
-    let file_type = std::fs::symlink_metadata(path)
-        .map_err(CopyError::Io)?
-        .file_type();
-    if file_type.is_socket() || file_type.is_char_device() || file_type.is_block_device() {
-        return Err(CopyError::path(
-            path,
-            io::Error::new(
-                io::ErrorKind::Unsupported,
-                "sockets and device nodes cannot be moved across filesystems",
-            ),
-        ));
-    }
-    if file_type.is_dir() {
-        for entry in std::fs::read_dir(path).map_err(CopyError::Io)? {
-            refuse_special_files(&entry.map_err(CopyError::Io)?.path())?;
-        }
-    }
-    Ok(())
 }
 
 /// Refuse a move whose target is the source (also through a symlink or hard
@@ -515,40 +473,6 @@ fn is_cross_device(error: &io::Error) -> bool {
     error.raw_os_error() == Some(libc::EXDEV)
 }
 
-/// After an exclude-aware directory copy, delete the source entries that reached
-/// the target (proof they were moved) and prune directories left empty, while
-/// preserving excluded files that were never copied.
-fn remove_moved_sources(source: &Path, target: &Path) -> CopyResult<()> {
-    remove_copied_entries(source, target).map_err(CopyError::Io)?;
-    if is_empty_dir(source).map_err(CopyError::Io)? {
-        std::fs::remove_dir(source).map_err(CopyError::Io)?;
-    }
-    Ok(())
-}
-
-fn remove_copied_entries(src: &Path, tgt: &Path) -> io::Result<()> {
-    for entry in std::fs::read_dir(src)? {
-        let entry = entry?;
-        let file_type = entry.file_type()?;
-        let src_child = entry.path();
-        let tgt_child = tgt.join(entry.file_name());
-
-        if file_type.is_dir() {
-            remove_copied_entries(&src_child, &tgt_child)?;
-            if is_empty_dir(&src_child)? {
-                std::fs::remove_dir(&src_child)?;
-            }
-        } else if std::fs::symlink_metadata(&tgt_child).is_ok() {
-            std::fs::remove_file(&src_child)?;
-        }
-    }
-    Ok(())
-}
-
-fn is_empty_dir(path: &Path) -> io::Result<bool> {
-    Ok(std::fs::read_dir(path)?.next().is_none())
-}
-
 fn report_moved(
     options: &MoveOptions,
     action: Action,
@@ -596,6 +520,7 @@ mod tests {
             reporter: crate::report::Reporter::default(),
             parallel: 1,
             reflink: None,
+            verify: None,
             preserve: PreserveAttr::none(),
             exclude_rules: None,
             abort: Arc::new(AtomicBool::new(false)),
@@ -667,7 +592,7 @@ mod tests {
         let target = dir.path().join("b.txt");
         fs::write(&source, b"payload").unwrap();
 
-        move_via_copy(&source, &target, false, false, &options()).unwrap();
+        move_via_copy(&source, &target, false, &options()).unwrap();
 
         assert!(!source.exists());
         assert_eq!(fs::read(&target).unwrap(), b"payload");
@@ -681,7 +606,7 @@ mod tests {
         fs::create_dir_all(source.join("sub")).unwrap();
         fs::write(source.join("sub/f.txt"), b"deep").unwrap();
 
-        move_via_copy(&source, &target, true, false, &options()).unwrap();
+        move_via_copy(&source, &target, false, &options()).unwrap();
 
         assert!(!source.exists());
         assert_eq!(fs::read(target.join("sub/f.txt")).unwrap(), b"deep");
@@ -695,7 +620,7 @@ mod tests {
         fs::write(&source, b"new").unwrap();
         fs::write(&target, b"old").unwrap();
 
-        assert!(move_via_copy(&source, &target, false, false, &options()).is_err());
+        assert!(move_via_copy(&source, &target, false, &options()).is_err());
 
         assert_eq!(fs::read(&source).unwrap(), b"new");
         assert_eq!(fs::read(&target).unwrap(), b"old");

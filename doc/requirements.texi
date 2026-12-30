@@ -526,3 +526,38 @@ The project shall name the evidence for each requirement in the source code.
 @*CPY-NEED-009, mandatory, test, verified.
 
 @end table
+
+@unnumberedsec Keeping data safe
+
+@table @asis
+@item CPY-SRS-071
+When @code{move} copies to another file system, @code{move} shall request that the storage writes the copy before it removes the source.
+
+@emph{Why:} A power failure right after the move would otherwise lose both.
+@*CPY-NEED-002, mandatory, inspection, verified.
+
+@item CPY-SRS-072
+When @code{move} has copied a source, @code{move} shall remove only items whose copy has the same type and length and that did not change since the move began.
+
+@emph{Why:} Another program can write to the source while it is copied.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-073
+When @code{--verify} is given, @code{copy} shall exit with a code other than 0 if the checksum of a copied file differs from that of its source.
+
+@emph{Why:} Memory, cables and disks can change data without an error.
+@*CPY-NEED-003, mandatory, test, verified.
+
+@item CPY-SRS-074
+When no installed program computes the algorithm of @code{--verify}, @code{copy} and @code{move} shall exit with code 2 before they change anything.
+
+@emph{Why:} The user asked for a check that cannot be made.
+@*CPY-NEED-003, mandatory, test, verified.
+
+@item CPY-SRS-075
+When @code{--verify} is given and a checksum differs, @code{move} shall keep the source.
+
+@emph{Why:} The source is then the only good copy.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@end table

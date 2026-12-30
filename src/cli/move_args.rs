@@ -11,6 +11,7 @@ use crate::utility::exclude::{
 use crate::utility::helper::parse_backup_mode;
 use crate::utility::overwrite::Overwrite;
 use crate::utility::preserve::PreserveAttr;
+use crate::utility::verify::{Algorithm, Verifier};
 use clap::Parser;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -137,6 +138,17 @@ pub struct MoveArgs {
     )]
     pub preserve: Option<String>,
 
+    #[arg(
+        long = "verify",
+        value_name = "ALGORITHM",
+        default_missing_value = "xxh3",
+        num_args = 0..=1,
+        require_equals = true,
+        ignore_case = true,
+        help = "on the cross-device fallback, read each file and its copy again and compare checksums before the source is removed; all but xxh3 need a program of the system"
+    )]
+    pub verify: Option<Algorithm>,
+
     #[arg(long, value_name = "PATH", help = "use custom config file")]
     pub config: Option<PathBuf>,
 
@@ -167,6 +179,7 @@ pub struct MoveOptions {
     pub look: Preferences,
     pub parallel: usize,
     pub reflink: Option<ReflinkMode>,
+    pub verify: Option<Verifier>,
     pub preserve: PreserveAttr,
     pub exclude_rules: Option<ExcludeRules>,
     pub abort: Arc<AtomicBool>,
@@ -185,6 +198,7 @@ impl MoveOptions {
         options.preserve = self.preserve;
         options.parallel = self.parallel;
         options.reflink = self.reflink;
+        options.verify = self.verify.clone();
         options.exclude_rules = self.exclude_rules.clone();
         options.abort = self.abort.clone();
         // The move is one action, however many files it has to copy.
@@ -242,6 +256,12 @@ impl MoveArgs {
 
         let backup = self.backup.or(config_backup);
 
+        let verify = self
+            .verify
+            .map(Verifier::new)
+            .transpose()
+            .map_err(CliError::Validation)?;
+
         let mut sources = self.paths;
         let destination = match self.target_directory {
             Some(target) => target,
@@ -264,6 +284,7 @@ impl MoveArgs {
             look: config.as_ref().map(Preferences::from).unwrap_or_default(),
             parallel,
             reflink: self.reflink,
+            verify,
             preserve,
             exclude_rules,
             abort: Arc::new(AtomicBool::new(false)),

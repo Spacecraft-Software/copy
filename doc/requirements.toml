@@ -781,3 +781,53 @@ source = "CPY-NEED-009"
 priority = "mandatory"
 method = "Test"
 status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-071"
+group = "Keeping data safe"
+text = "When `move` copies to another file system, `move` shall request that the storage writes the copy before it removes the source."
+rationale = "A power failure right after the move would otherwise lose both."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Inspection"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-072"
+group = "Keeping data safe"
+text = "When `move` has copied a source, `move` shall remove only items whose copy has the same type and length and that did not change since the move began."
+rationale = "Another program can write to the source while it is copied."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-073"
+group = "Keeping data safe"
+text = "When `--verify` is given, `copy` shall exit with a code other than 0 if the checksum of a copied file differs from that of its source."
+rationale = "Memory, cables and disks can change data without an error."
+source = "CPY-NEED-003"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-074"
+group = "Keeping data safe"
+text = "When no installed program computes the algorithm of `--verify`, `copy` and `move` shall exit with code 2 before they change anything."
+rationale = "The user asked for a check that cannot be made."
+source = "CPY-NEED-003"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-075"
+group = "Keeping data safe"
+text = "When `--verify` is given and a checksum differs, `move` shall keep the source."
+rationale = "The source is then the only good copy."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
