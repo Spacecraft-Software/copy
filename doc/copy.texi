@@ -40,7 +40,7 @@ visit @url{https://creativecommons.org/licenses/by-sa/4.0/}.
 Maintained by Mohamed Hammad
 @email{Mohamed.Hammad@@SpacecraftSoftware.org}.
 @*
-@uref{https://github.com/UnbreakableMJ/copy}
+@uref{https://github.com/Spacecraft-Software/copy}
 @end titlepage
 
 @contents

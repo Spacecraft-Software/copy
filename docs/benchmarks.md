@@ -87,7 +87,7 @@ rsync:
 
 ---
 
-See all hyperfine reports(cp,rsync,xcp) here https://github.com/UnbreakableMJ/copy/tree/main/benchmarks
+See all hyperfine reports(cp,rsync,xcp) here https://github.com/Spacecraft-Software/copy/tree/spacecraft/benchmarks
 
 ## Why faster ?
 
@@ -103,7 +103,7 @@ See all hyperfine reports(cp,rsync,xcp) here https://github.com/UnbreakableMJ/co
 
 ```bash
 # Clone repository
-git clone https://github.com/UnbreakableMJ/copy
+git clone https://github.com/Spacecraft-Software/copy
 cd copy
 
 # Run cold cache benchmark (requires sudo), adjust the paths in bench.sh accordingly

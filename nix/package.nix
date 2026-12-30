@@ -42,7 +42,7 @@ rustPlatform.buildRustPackage {
 
   meta = {
     description = "Modern, fast file copy and move tools";
-    homepage = "https://github.com/UnbreakableMJ/copy";
+    homepage = "https://github.com/Spacecraft-Software/copy";
     license = lib.licenses.gpl3Plus;
     mainProgram = "copy";
     platforms = lib.platforms.linux;

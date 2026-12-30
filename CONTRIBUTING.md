@@ -7,7 +7,7 @@ Thanks for your interest in making Copy better! 🎉
 ### 🐛 Report Bugs
 
 Found a bug? Help us fix it:
-1. Check [existing issues](https://github.com/UnbreakableMJ/copy/issues) first
+1. Check [existing issues](https://github.com/Spacecraft-Software/copy/issues) first
 2. Open a new issue with:
    - What you expected to happen
    - What actually happened
@@ -17,7 +17,7 @@ Found a bug? Help us fix it:
 ### 💡 Request Features
 
 Have an idea? We'd love to hear it:
-1. Check [existing issues](https://github.com/UnbreakableMJ/copy/issues) for similar requests
+1. Check [existing issues](https://github.com/Spacecraft-Software/copy/issues) for similar requests
 2. Open a new issue describing:
    - The feature you want
    - Why it would be useful
@@ -36,7 +36,7 @@ Ready to contribute code? Great!
 #### Setup
 ```bash
 # Fork and clone
-git clone https://github.com/UnbreakableMJ/copy
+git clone https://github.com/Spacecraft-Software/copy
 cd copy
 
 # Build and test

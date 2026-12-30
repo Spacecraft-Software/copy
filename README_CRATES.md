@@ -45,15 +45,14 @@ Copying 51% ██████████████████████�
 - **Rust** 1.88 or later (edition 2024)
 
 
-### Quick Install (Recommended)
+### Quick Install
+This needs [Rust](https://rustup.rs) 1.88 or later, and installs `copy` and `move`:
 ```bash
-curl -fsSL https://raw.githubusercontent.com/UnbreakableMJ/copy/main/install.sh | bash
+cargo install --locked --git https://github.com/Spacecraft-Software/copy copy
 ```
 
-Or with wget:
-```bash
-wget -qO- https://raw.githubusercontent.com/UnbreakableMJ/copy/main/install.sh | bash
-```
+> **Do not use `install.sh` yet.** It installs the newest release, v0.1.5. That
+> release has no `move`, and its `copy` overwrites files without asking.
 
 ### Arch Linux (AUR)
 A first-party PKGBUILD lives in [`packaging/aur/`](packaging/aur/). Build and install it from a checkout:
@@ -66,8 +65,8 @@ cd packaging/aur && makepkg -si
 ### Nix / NixOS
 This repo is a flake. Run or install `copy` straight from GitHub:
 ```bash
-nix run github:UnbreakableMJ/copy -- --help
-nix profile install github:UnbreakableMJ/copy
+nix run github:Spacecraft-Software/copy -- --help
+nix profile install github:Spacecraft-Software/copy
 ```
 For a dev shell with the Rust toolchain, run `nix develop`.
 
@@ -89,13 +88,13 @@ package for your distribution).
 
 ### From Source
 ```bash
-cargo install --git https://github.com/UnbreakableMJ/copy
+cargo install --locked --git https://github.com/Spacecraft-Software/copy copy
 copy --version
 ```
 
 ### Pre-built Binaries
 
-Prebuilt Linux binaries are attached to each [release](https://github.com/UnbreakableMJ/copy/releases). The current release is **v0.1.5**:
+Prebuilt Linux binaries are attached to each [release](https://github.com/Spacecraft-Software/copy/releases). The newest release is **v0.1.5**. It is older than this page: it has no `move`, and its `copy` overwrites files without asking.
 
 | Target | Asset |
 |--------|-------|
@@ -106,7 +105,7 @@ Prebuilt Linux binaries are attached to each [release](https://github.com/Unbrea
 
 ```bash
 # Example: x86_64 (glibc)
-curl -fsSL https://github.com/UnbreakableMJ/copy/releases/download/v0.1.5/copy-linux-x86_64.tar.gz | tar xz
+curl -fsSL https://github.com/Spacecraft-Software/copy/releases/download/v0.1.5/copy-linux-x86_64.tar.gz | tar xz
 ./copy --version
 ```
 
@@ -358,7 +357,7 @@ Options: `-t`, `--yes`, `-i`, `-f`, `-n`, `-u`, `-b`, `-v`, plus `-j`, `--reflin
 
 ## Quick Start for Developers
 ```bash
-git clone https://github.com/UnbreakableMJ/copy.git
+git clone https://github.com/Spacecraft-Software/copy.git
 cd copy
 
 # Run tests

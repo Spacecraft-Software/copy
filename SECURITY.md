@@ -8,7 +8,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 ## Reporting a vulnerability
 
 Report privately through
-[GitHub's private vulnerability reporting](https://github.com/UnbreakableMJ/copy/security/advisories/new)
+[GitHub's private vulnerability reporting](https://github.com/Spacecraft-Software/copy/security/advisories/new)
 or by email to <Mohamed.Hammad@SpacecraftSoftware.org>. Never report a security
 problem in public. Include the version or commit, the steps to reproduce it, and
 the impact you expect.
