@@ -212,7 +212,11 @@ pub fn move_multiple(
             Some(name) if moved_names.contains(name) => {
                 Err(conflict(source, &destination.join(name), JUST_MOVED))
             }
-            _ => move_one(source, &destination, options, &consent),
+            // Moving a source can break the way to the destination, when that
+            // leads through a symlink. A file would then be renamed onto the
+            // destination itself, and the next one would replace it.
+            _ => require_directory(&destination)
+                .and_then(|()| move_one(source, &destination, options, &consent)),
         };
         match result {
             Ok(true) => moved_names.extend(source.file_name().map(OsStr::to_os_string)),

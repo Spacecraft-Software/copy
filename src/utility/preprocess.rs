@@ -149,6 +149,11 @@ impl CopyPlan {
                     .iter()
                     .map(|t| (t.destination.as_path(), t.source.as_path())),
             )
+            .chain(
+                self.fifos
+                    .iter()
+                    .map(|t| (t.destination.as_path(), t.source.as_path())),
+            )
             .collect();
         dests.sort_unstable();
         for pair in dests.windows(2) {
@@ -325,6 +330,8 @@ fn dest_is_up_to_date(destination: &Path, src_metadata: &Metadata) -> bool {
     }
 }
 
+/// `--resume`: the destination has the same content as the source. The times of
+/// the files prove nothing about that, so both are read.
 pub fn should_skip_file(source: &Path, destination: &Path) -> io::Result<bool> {
     let dest_metadata = match std::fs::metadata(destination) {
         Ok(meta) => meta,
@@ -335,13 +342,6 @@ pub fn should_skip_file(source: &Path, destination: &Path) -> io::Result<bool> {
 
     if dest_metadata.len() != src_metadata.len() {
         return Ok(false);
-    }
-
-    if let (Ok(src_modified), Ok(dest_modified)) =
-        (src_metadata.modified(), dest_metadata.modified())
-        && src_modified <= dest_modified
-    {
-        return Ok(true);
     }
 
     let src_checksum = calculate_checksum(source)?;
@@ -377,7 +377,12 @@ fn process_entry(
     let inode_group = None;
 
     #[cfg(unix)]
-    if options.recursive && !metadata.file_type().is_symlink() {
+    if options.recursive
+        && !metadata.file_type().is_symlink()
+        // A link can be made to anything.
+        && options.symbolic_link.is_none()
+        && !options.hard_link
+    {
         use std::os::unix::fs::{FileTypeExt, PermissionsExt};
         let file_type = metadata.file_type();
         if file_type.is_fifo() {

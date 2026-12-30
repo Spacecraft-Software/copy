@@ -1,6 +1,6 @@
 use crate::cli::args::CopyOptions;
 use crate::error::{CopyError, CopyResult};
-use crate::utility::helper::{create_with_mode, discard_incomplete};
+use crate::utility::helper::{create_with_mode, discard_incomplete, open_source};
 use indicatif::ProgressBar;
 use nix::fcntl::copy_file_range;
 use std::io;
@@ -13,7 +13,8 @@ pub enum FastCopy {
     /// copy_file_range is not usable here; the caller copies through
     /// userspace with these already-open files (reopening the destination
     /// could fail, e.g. it was just created read-only from a 0444 source).
-    Fallback(std::fs::File, std::fs::File),
+    /// The flag says that the source is a pipe or a device.
+    Fallback(std::fs::File, std::fs::File, bool),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -27,12 +28,7 @@ pub fn fast_copy(
     file_pb: Option<&ProgressBar>,
     options: &CopyOptions,
 ) -> CopyResult<FastCopy> {
-    let src_file = std::fs::File::open(source).map_err(|e| CopyError::CopyFailed {
-        source: source.to_path_buf(),
-        destination: destination.to_path_buf(),
-        kind: e.kind(),
-        reason: format!("failed to open source file: {}", e),
-    })?;
+    let (src_file, is_stream) = open_source(source, file_size, &options.abort)?;
     if options.remove_destination {
         let exists = std::fs::exists(destination).unwrap_or(false);
 
@@ -63,6 +59,9 @@ pub fn fast_copy(
         }
         Err(e) => return Err(CopyError::from(e)),
     };
+    if is_stream {
+        return Ok(FastCopy::Fallback(src_file, dest_file, true));
+    }
     const TARGET_UPDATES: u64 = 128;
     const MIN_CHUNK: usize = 4 * 1024 * 1024;
     let chunk_size = std::cmp::max(MIN_CHUNK, (file_size / TARGET_UPDATES) as usize);
@@ -120,7 +119,7 @@ fn rewind(mut src_file: std::fs::File, mut dest_file: std::fs::File) -> io::Resu
     src_file.seek(SeekFrom::Start(0))?;
     let _ = dest_file.set_len(0);
     let _ = dest_file.seek(SeekFrom::Start(0));
-    Ok(FastCopy::Fallback(src_file, dest_file))
+    Ok(FastCopy::Fallback(src_file, dest_file, false))
 }
 
 fn lseek(file: &std::fs::File, offset: i64, whence: i32) -> io::Result<i64> {

@@ -38,6 +38,18 @@ The `copy` fork, merged with upstream `cpx` 0.2.1.
   as in `-p=all`.
 - Fixed data loss that upstream 0.2.1 still has: `copy link target` turned the
   target into a link to itself, and `copy link link` deleted the link.
+- `copy -b` makes a backup also when a link or a named pipe replaces a file.
+  Before, the old file was lost.
+- `move --yes` with several sources stops when the destination is no longer a
+  directory. Before, the files could replace each other.
+- `copy --resume` compares the content of files of the same size. Before, a file
+  that was not older than the source counted as copied. Resuming now reads the
+  files that are already there, which takes longer.
+- `copy pipe file` copies what comes out of a named pipe, and Ctrl-C stops a copy
+  that waits for one. Asking twice to stop ends the program at once.
+- `copy -r` fails when a file is in the way of an empty directory, `-r -s` and
+  `-r -l` also link named pipes, sockets and devices, and `--attributes-only` no
+  longer gives a directory the mode of a file.
 - A failed backup or destination removal now stops that file's copy.
 - A recursive copy that leaves out a socket or device node, a POSIX ACL that
   cannot be preserved, and a failing sparse-file probe no longer end in success.

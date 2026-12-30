@@ -262,7 +262,8 @@ fn warn_about_explore(output: &OutputArgs, reporter: &Reporter) {
     }
 }
 
-/// Set `abort` when the user or the system asks the program to stop. Returns
+/// Set `abort` when the user or the system asks the program to stop, and stop at
+/// once when asked again. Returns
 /// the place where the number of that signal is stored.
 fn watch_signals(abort: &Arc<AtomicBool>) -> std::io::Result<Arc<AtomicI32>> {
     let received = Arc::new(AtomicI32::new(SIGINT));
@@ -272,6 +273,11 @@ fn watch_signals(abort: &Arc<AtomicBool>) -> std::io::Result<Arc<AtomicI32>> {
         let abort = abort.clone();
         move || {
             for signal in signals.forever() {
+                // Asked twice: the first time did not help, because a system
+                // call is waiting for a device or another program.
+                if abort.load(Ordering::Relaxed) {
+                    std::process::exit(128 + signal);
+                }
                 received.store(signal, Ordering::Relaxed);
                 abort.store(true, Ordering::Relaxed);
             }

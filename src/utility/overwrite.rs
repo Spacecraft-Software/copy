@@ -211,7 +211,8 @@ fn replaces(source: &Path, destination: &Path, action: Action, options: &CopyOpt
                 || options.attributes_only && !options.remove_destination)
         }
         Action::HardLink => {
-            (options.force || options.remove_destination || options.resume)
+            let backs_up = options.backup.is_some_and(|mode| mode != BackupMode::None);
+            (options.force || options.remove_destination || options.resume || backs_up)
                 && !same_file(source, destination)
         }
         Action::Fifo => !options.attributes_only,
