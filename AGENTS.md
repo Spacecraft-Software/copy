@@ -132,7 +132,7 @@ Every `unsafe` block needs a `SAFETY` comment, which clippy checks.
 
 Our tags are `copy-v1.2.3`; `v1.2.3` is upstream's. To make a release:
 
-1. Set the version in `Cargo.toml`, `doc/copy.texi`, the READMEs, `SECURITY.md`,
+1. Set the version in `Cargo.toml`, `Cargo.lock`, `doc/copy.texi`, the READMEs, `SECURITY.md`,
    and the files in `packaging/`. Give the heading in `CHANGELOG.md` its date.
 2. If `Cargo.lock` changed, take the crates in `packaging/guix.scm` from
    `guix import crate -f Cargo.lock copy`.
@@ -140,7 +140,10 @@ Our tags are `copy-v1.2.3`; `v1.2.3` is upstream's. To make a release:
    lacks the checksum of the source archive. Every later change outside
    `packaging/` changes that checksum.
 4. Install the three packages in clean environments, and record it in
-   `packaging/MANIFEST.md`. Start the release job by hand for a trial run.
+   `packaging/MANIFEST.md`. They want an archive that is not published yet, so
+   give it to them first: `nix-store --add-fixed sha256 FILE`, `guix download
+   file://FILE`, or a copy next to `PKGBUILD`. All three still check it.
+   Start the release job by hand for a trial run.
 5. After the merge, and with the maintainer's go-ahead, push a signed tag.
 
 ## Standards Compliance

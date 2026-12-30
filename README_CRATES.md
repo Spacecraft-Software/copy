@@ -377,7 +377,7 @@ Options: `-t`, `--yes`, `-i`, `-f`, `-n`, `-u`, `-b`, `-v`, plus `-j`, `--reflin
 | Platform | Status | Notes |
 |----------|--------|-------|
 | **Linux** | ✅ Supported | copy_file_range fast path (kernel 4.5+), hole-preserving sparse copies |
-| macOS | 🧪 Experimental | compiles and passes the unit/integration tests in CI; not functionally tested on real hardware. Binaries are on the releases page, feedback welcome |
+| macOS | 🧪 Experimental | no programs in the releases: build it with `cargo install`. The tests run on Macs in CI; feedback from daily use is welcome |
 | Windows | 🔄 Planned | To be released |
 
 ## Quick Start for Developers

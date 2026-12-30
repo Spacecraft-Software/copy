@@ -1,7 +1,7 @@
 # GNU cp compatibility
 
 `tests/gnu/` contains one script per test in the GNU coreutils `cp` test
-suite (68 scripts). Each is an independent reimplementation of the GNU test
+suite, 70 scripts in all. Each is an independent reimplementation of the GNU test
 against `copy`; run them with:
 
 ```bash

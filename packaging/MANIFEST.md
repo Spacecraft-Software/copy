@@ -31,7 +31,7 @@ need `--yes`. Exit codes and the output under agents and CI jobs changed too. Se
 | `SHA256SUMS` | Checksums of all files |
 
 SHA-256 of the source, as in the three package definitions:
-`78cd9a2b9f4154285b46209383fe68d260464e89c5fc49e513cbb5ba418e5d19`
+`2d5eac2c701d76549359e6a315b60dab4e4f117ffec9ebd9ebd1182be26263b3`
 
 ## Provenance
 

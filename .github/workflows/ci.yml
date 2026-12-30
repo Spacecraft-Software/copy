@@ -43,7 +43,7 @@ jobs:
         run: cargo build --locked --verbose
 
       - name: Run tests
-        run: cargo test --locked --verbose
+        run: cargo test --locked --no-fail-fast
 
       - name: Run tests in a release build with overflow checks on
         run: cargo test --locked --release

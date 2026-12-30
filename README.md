@@ -377,7 +377,7 @@ Key options: `-t/--target-directory`, `--yes`, `-i/--interactive`, `-f/--force`,
 | Platform | Status | Notes |
 |----------|--------|-------|
 | **Linux** | ✅ Supported | copy_file_range fast path (kernel 4.5+), hole-preserving sparse copies |
-| macOS | 🧪 Experimental | compiles and passes the unit/integration tests in CI; not functionally tested on real hardware. Binaries are on the releases page, feedback welcome |
+| macOS | 🧪 Experimental | no programs in the releases: build it with `cargo install`. The tests run on Macs in CI; feedback from daily use is welcome |
 | Windows | 🔄 Planned | To be released |
 
 ## Quick Start for Developers
@@ -397,7 +397,7 @@ cargo run -- -r test_data/ test_dest/
 
 ## Tests
 
-All 68 tests of the [GNU coreutils cp test suite](https://github.com/coreutils/coreutils/tree/master/tests/cp) are ported as independent reimplementations under [tests/gnu](tests/gnu) and run in CI: 49 pass, 10 are documented differences from GNU cp, 9 need root/SELinux or options copy does not have. See [docs/gnu-compat.md](docs/gnu-compat.md).
+The tests of the [GNU coreutils cp test suite](https://github.com/coreutils/coreutils/tree/master/tests/cp) are ported as independent reimplementations under [tests/gnu](tests/gnu) and run in CI: 51 of 70 scripts pass, 9 are documented differences from GNU cp, 10 need root/SELinux or options copy does not have. See [docs/gnu-compat.md](docs/gnu-compat.md).
 
 ```bash
 cargo build --release

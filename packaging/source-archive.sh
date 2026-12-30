@@ -7,7 +7,8 @@
 #   packaging/source-archive.sh [directory] [commit]
 #
 # The archive depends only on the committed files, without `packaging/`. The
-# checksum is therefore known before the tag exists. The time stamp is the
+# checksum is therefore known before the tag exists, and the package definitions,
+# which hold it, cannot be in the archive. The time stamp is the
 # release date in CHANGELOG.md.
 set -eu
 
@@ -25,6 +26,6 @@ mkdir -p "$out"
 file=$out/copy-$version.tar
 # A tree, not a commit: `git archive` would write the commit id into the file.
 git -c tar.umask=0022 archive --format=tar --prefix="copy-$version/" \
-    --mtime="$date 00:00:00 +0000" -o "$file" "$commit^{tree}"
+    --mtime="$date 00:00:00 +0000" -o "$file" "$commit^{tree}" -- . ":(exclude)packaging"
 gzip -9 -n -f "$file"
 echo "$file.gz"
