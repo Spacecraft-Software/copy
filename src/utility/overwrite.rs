@@ -8,6 +8,9 @@
 //! finished plan, before anything is written, so declined files simply leave the
 //! plan and the rest still copies in parallel.
 
+// Implements: CPY-SRS-025, CPY-SRS-026, CPY-SRS-027, CPY-SRS-028, CPY-SRS-029
+// Implements: CPY-SRS-030, CPY-SRS-031
+
 use crate::cli::args::{BackupMode, CopyOptions};
 use crate::cli::output::Operator;
 use crate::error::{CopyError, CopyResult};
@@ -375,6 +378,7 @@ mod tests {
 
     #[test]
     fn a_file_that_appears_after_the_questions_is_not_overwritten() {
+        // Verifies: CPY-SRS-031
         let dir = TempDir::new().unwrap();
         let source = dir.path().join("a");
         let destination = dir.path().join("b");

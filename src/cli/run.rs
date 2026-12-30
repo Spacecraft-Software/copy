@@ -4,6 +4,8 @@
 //! What `copy` and `move` do around their actual work: parsing, signals, and
 //! turning the outcome into output and an exit code.
 
+// Implements: CPY-SRS-041, CPY-SRS-050
+
 use crate::appearance::Preferences;
 use crate::cli::args::{CLIArgs, Commands};
 use crate::cli::introspect::{self, MoveCommands};

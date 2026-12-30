@@ -16,7 +16,7 @@
 ;;; The vendored directory is injected as a store item and cargo is pointed at
 ;;; it via .cargo/config.toml, so the build stays offline.
 ;;;
-;;; Note: edition 2024 needs rustc >= 1.85; ensure your Guix `rust` is new
+;;; Note: the crate needs rustc >= 1.88; ensure your Guix `rust` is new
 ;;; enough. To build with SELinux xattr support, add `libselinux` development
 ;;; headers to inputs and append "--features" "selinux-support" to the cargo
 ;;; invocation below.

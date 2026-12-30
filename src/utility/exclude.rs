@@ -1,3 +1,5 @@
+// Implements: CPY-SRS-006, CPY-SRS-024
+
 use crate::error::{ExcludeError, ExcludeResult};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use std::path::Component;

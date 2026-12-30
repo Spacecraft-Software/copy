@@ -75,6 +75,7 @@ fn fixture() -> TempDir {
 
 #[test]
 fn without_a_terminal_nothing_is_overwritten() {
+    // Verifies: CPY-SRS-025
     let option_sets: [&[&str]; 6] = [&[], &["-f"], &["-u"], &["-b"], &["-i"], &["-i", "--yes"]];
     for binary in BOTH {
         for options in option_sets {
@@ -96,6 +97,7 @@ fn without_a_terminal_nothing_is_overwritten() {
 
 #[test]
 fn yes_overwrites_without_asking() {
+    // Verifies: CPY-SRS-028
     for binary in BOTH {
         let dir = fixture();
         let output = piped(binary, dir.path(), &["--yes", "a", "b"]);
@@ -106,6 +108,7 @@ fn yes_overwrites_without_asking() {
 
 #[test]
 fn accessible_mode_asks_in_words() {
+    // Verifies: CPY-SRS-055
     for binary in BOTH {
         for (keys, code, content) in [("y\n", Some(0), "new"), ("\n", Some(1), "old")] {
             let dir = fixture();
@@ -121,6 +124,7 @@ fn accessible_mode_asks_in_words() {
 
 #[test]
 fn only_yes_at_the_prompt_overwrites() {
+    // Verifies: CPY-SRS-026, CPY-SRS-027
     let answers = [
         ("y\n", Some(0), "new"),
         ("YES\n", Some(0), "new"),
@@ -148,6 +152,7 @@ fn only_yes_at_the_prompt_overwrites() {
 
 #[test]
 fn an_agent_or_ci_job_is_never_asked() {
+    // Verifies: CPY-SRS-032
     let variables = [
         ("AI_AGENT", "claude-code_2-1-218_agent"),
         ("AGENT", "goose"),
@@ -203,6 +208,7 @@ fn ctrl_c_at_the_prompt_stops_at_once() {
 
 #[test]
 fn no_config_key_skips_the_question() {
+    // Verifies: CPY-SRS-030
     for binary in BOTH {
         let dir = fixture();
         fs::write(
@@ -232,6 +238,7 @@ fn trees() -> TempDir {
 
 #[test]
 fn a_merge_asks_about_each_file_and_copies_the_rest() {
+    // Verifies: CPY-SRS-026
     let dir = trees();
     // Asked in path order: "one", then "two".
     let (status, shown) = ask("copy", dir.path(), &["-r", "src", "dst"], "y\nn\n");
@@ -244,6 +251,7 @@ fn a_merge_asks_about_each_file_and_copies_the_rest() {
 
 #[test]
 fn a_refused_merge_changes_nothing() {
+    // Verifies: CPY-SRS-025
     let dir = trees();
     let output = piped("copy", dir.path(), &["-r", "src", "dst"]);
     assert_eq!(output.status.code(), Some(2));
@@ -295,6 +303,7 @@ fn links_and_pipes_do_not_replace_files_either() {
 
 #[test]
 fn no_clobber_keeps_every_kind_of_file_silently() {
+    // Verifies: CPY-SRS-029
     let cases: [&[&str]; 4] = [
         &["a", "b"],
         &["link", "b"],
@@ -349,6 +358,7 @@ fn the_prompt_names_a_backup_that_would_be_lost() {
 
 #[test]
 fn a_file_name_cannot_forge_the_prompt() {
+    // Verifies: CPY-SRS-048
     let dir = fixture();
     let name = "b\r\x1b[2Koverwrite 'x";
     fs::write(dir.path().join(name), "old").expect("write");

@@ -1,3 +1,5 @@
+// Implements: CPY-SRS-056
+
 use crate::appearance::Role;
 use crate::report::Reporter;
 use clap::ValueEnum;
@@ -137,6 +139,7 @@ mod tests {
 
     #[test]
     fn spoken_progress_only_speaks_when_it_has_grown() {
+        // Verifies: CPY-SRS-056
         let bar = ProgressBar::hidden();
         bar.set_length(4);
         let (said, heard) = channel();

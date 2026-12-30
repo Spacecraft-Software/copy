@@ -8,6 +8,7 @@ fn move_cmd() -> assert_cmd::Command {
 
 #[test]
 fn renames_a_file_and_removes_the_source() {
+    // Verifies: CPY-SRS-021
     let temp = assert_fs::TempDir::new().unwrap();
     let source = temp.child("a.txt");
     let dest = temp.child("b.txt");
@@ -65,6 +66,7 @@ fn moves_multiple_sources_into_a_directory() {
 
 #[test]
 fn target_directory_flag_moves_sources_into_dir() {
+    // Verifies: CPY-SRS-003
     let temp = assert_fs::TempDir::new().unwrap();
     let one = temp.child("one.txt");
     let two = temp.child("two.txt");
@@ -142,6 +144,7 @@ fn yes_overwrites_the_destination() {
 
 #[test]
 fn backup_preserves_the_old_destination() {
+    // Verifies: CPY-SRS-034
     let temp = assert_fs::TempDir::new().unwrap();
     let source = temp.child("a.txt");
     let dest = temp.child("b.txt");
@@ -178,6 +181,7 @@ fn verbose_reports_the_rename() {
 
 #[test]
 fn exclude_keeps_excluded_files_in_the_source() {
+    // Verifies: CPY-SRS-024
     let temp = assert_fs::TempDir::new().unwrap();
     let source = temp.child("src");
     source.child("keep.log").write_str("keep").unwrap();

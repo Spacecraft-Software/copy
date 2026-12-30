@@ -7,6 +7,9 @@
 //! means part of a directory must be left behind, the operation falls back to
 //! the shared copy engine and then removes whatever was successfully copied.
 
+// Implements: CPY-SRS-021, CPY-SRS-022, CPY-SRS-023, CPY-SRS-024, CPY-SRS-036
+// Implements: CPY-SRS-037, CPY-SRS-038
+
 use crate::cli::args::BackupMode;
 use crate::cli::move_args::MoveOptions;
 use crate::core::copy::copy;

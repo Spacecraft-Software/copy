@@ -1,3 +1,6 @@
+// Implements: CPY-SRS-002, CPY-SRS-003, CPY-SRS-004, CPY-SRS-007, CPY-SRS-008
+// Implements: CPY-SRS-009, CPY-SRS-011, CPY-SRS-012, CPY-SRS-040
+
 use super::exclude::should_exclude;
 use super::helper::with_parents;
 use crate::cli::args::{CopyOptions, FollowSymlink, SymlinkMode};

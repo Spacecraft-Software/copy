@@ -1,3 +1,5 @@
+// Implements: CPY-SRS-016, CPY-SRS-017, CPY-SRS-019
+
 use crate::error::{PreserveError, PreserveResult};
 use std::io;
 use std::path::Path;
@@ -196,6 +198,8 @@ fn preserve_ownership(destination: &Path, src_metadata: &std::fs::Metadata) -> i
     let dest_cstring = std::ffi::CString::new(destination.as_os_str().as_encoded_bytes())
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
 
+    // SAFETY: the pointer is a NUL-terminated string that lives until the end
+    // of the block, and `chown` only reads it.
     unsafe {
         let result = libc::chown(dest_cstring.as_ptr(), uid, gid);
         if result != 0 {

@@ -1,3 +1,5 @@
+// Implements: CPY-SRS-014, CPY-SRS-020
+
 use crate::cli::args::CopyOptions;
 use crate::error::{CopyError, CopyResult};
 use crate::utility::helper::{create_with_mode, discard_incomplete, open_source};
@@ -125,6 +127,7 @@ fn rewind(mut src_file: std::fs::File, mut dest_file: std::fs::File) -> io::Resu
 fn lseek(file: &std::fs::File, offset: i64, whence: i32) -> io::Result<i64> {
     use std::os::fd::AsRawFd;
     // lseek64: off_t is 32 bits on some 32-bit glibc targets (armv7).
+    // SAFETY: the call takes numbers only, and `file` keeps the descriptor open.
     let r = unsafe { libc::lseek64(file.as_raw_fd(), offset as libc::off64_t, whence) };
     if r >= 0 {
         Ok(r as i64)

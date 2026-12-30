@@ -42,7 +42,7 @@ Copying 51% ██████████████████████�
 ### Prerequisites
 
 - **Linux** (kernel 4.5+ recommended for fast copy); macOS builds are experimental
-- **Rust** 1.85 or later (edition 2024)
+- **Rust** 1.88 or later (edition 2024)
 
 
 ### Quick Install (Recommended)
@@ -78,7 +78,7 @@ A [`guix.scm`](guix.scm) is provided. Guix builds offline, so vendor the crates 
 cargo vendor guix/vendor
 guix build -f guix.scm
 ```
-(Needs a Guix `rust` ≥ 1.85 for edition 2024.)
+(Needs a Guix `rust` ≥ 1.88 for edition 2024.)
 
 ### Optional SELinux Support
 
@@ -173,7 +173,7 @@ Copy Behavior:
   -v, --verbose            Print each 'src' -> 'dst' as it is copied
   -u, --update             Copy only when SOURCE is newer than DEST or DEST is missing
   -n, --no-clobber         Never overwrite an existing file
-      --resume             Resume interrupted transfers (checksum verified)
+      --resume             Resume interrupted transfers (compares the content)
   -f, --force              Remove and retry if destination cannot be opened
       --yes                Overwrite existing files without asking
   -i, --interactive        Ask before each overwrite (the default); wins over --yes

@@ -6,6 +6,7 @@
 
 #[test]
 fn overflow_checks_are_on() {
+    // Verifies: CPY-SRS-069
     let wrapped =
         std::panic::catch_unwind(|| std::hint::black_box(u8::MAX) + std::hint::black_box(1u8));
     assert!(

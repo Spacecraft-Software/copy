@@ -33,6 +33,7 @@ fn copy_pipe(dir: &Path) -> Child {
 
 #[test]
 fn the_data_of_a_pipe_is_copied() {
+    // Verifies: CPY-SRS-014
     let dir = fixture();
     // More than the pipe holds, and in pieces with pauses between them.
     let piece = "0123456789".repeat(10_000);
@@ -53,6 +54,7 @@ fn the_data_of_a_pipe_is_copied() {
 
 #[test]
 fn a_copy_that_waits_for_a_pipe_can_be_stopped() {
+    // Verifies: CPY-SRS-041
     let dir = fixture();
     let mut child = copy_pipe(dir.path());
     std::thread::sleep(Duration::from_millis(500));

@@ -1,3 +1,5 @@
+// Implements: CPY-SRS-010, CPY-SRS-013, CPY-SRS-034
+
 use super::preprocess::{SymlinkKind, SymlinkTask};
 use super::progress_bar::{ProgressBarStyle, ProgressOptions};
 use crate::cli::args::{BackupMode, CopyOptions, FollowSymlink, ReflinkMode, SymlinkMode};
@@ -161,7 +163,11 @@ pub fn process_umask() -> u32 {
     use std::sync::OnceLock;
     static UMASK: OnceLock<u32> = OnceLock::new();
     *UMASK.get_or_init(|| {
+        // SAFETY: `umask` takes a plain number and cannot fail. It changes the
+        // whole process, so a file made by another thread right now would get
+        // too wide a mode; the first call is made before the copy threads start.
         let old = unsafe { libc::umask(0) };
+        // SAFETY: as above; this puts the old value back.
         unsafe { libc::umask(old) };
         old as u32
     })
@@ -328,6 +334,8 @@ pub fn create_fifo(task: &FifoTask, options: &CopyOptions) -> CopyResult<()> {
     }
     let path = std::ffi::CString::new(task.destination.as_os_str().as_encoded_bytes())
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    // SAFETY: `path` is a NUL-terminated string that outlives the call, and
+    // `mkfifo` only reads it.
     if unsafe { libc::mkfifo(path.as_ptr(), task.mode as libc::mode_t) } != 0 {
         return Err(CopyError::Io(io::Error::last_os_error()));
     }

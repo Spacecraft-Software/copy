@@ -677,18 +677,21 @@ fn file_systems() -> Vec<PathBuf> {
 
 #[test]
 fn copy_keeps_the_rules_in_every_case() {
+    // Verifies: CPY-SRS-001, CPY-SRS-002, CPY-SRS-025, CPY-SRS-040, CPY-SRS-050
     let near = &file_systems()[0];
     check_all(&cases("copy", false), |case| check(case, near, near));
 }
 
 #[test]
 fn move_keeps_the_rules_in_every_case() {
+    // Verifies: CPY-SRS-021, CPY-SRS-050
     let near = &file_systems()[0];
     check_all(&cases("move", false), |case| check(case, near, near));
 }
 
 #[test]
 fn move_between_file_systems_keeps_the_rules_in_every_case() {
+    // Verifies: CPY-SRS-022
     let [near, far, ..] = &file_systems()[..] else {
         eprintln!("NOT CHECKED: there is no second file system to write to");
         return;

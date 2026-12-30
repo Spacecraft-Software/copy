@@ -6,6 +6,9 @@
 //! stdout carries the result: the `-v` or `--dry-run` lines, or one
 //! machine-readable document. stderr carries severity-tagged messages.
 
+// Implements: CPY-SRS-042, CPY-SRS-045, CPY-SRS-048, CPY-SRS-049, CPY-SRS-053
+// Implements: CPY-SRS-055
+
 use crate::appearance::{Appearance, Preferences, Role};
 use crate::cli::introspect::{HOMEPAGE, MAINTAINER};
 use crate::cli::invocation::Invocation;

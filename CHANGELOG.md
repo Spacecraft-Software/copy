@@ -50,6 +50,7 @@ The `copy` fork, merged with upstream `cpx` 0.2.1.
 - `copy -r` fails when a file is in the way of an empty directory, `-r -s` and
   `-r -l` also link named pipes, sockets and devices, and `--attributes-only` no
   longer gives a directory the mode of a file.
+- The oldest Rust version that builds the programs is 1.88, not 1.85.
 - A failed backup or destination removal now stops that file's copy.
 - A recursive copy that leaves out a socket or device node, a POSIX ACL that
   cannot be preserved, and a failing sparse-file probe no longer end in success.
