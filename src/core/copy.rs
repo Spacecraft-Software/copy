@@ -25,7 +25,6 @@ use crate::utility::stream::Source;
 use crate::utility::stream::open_source;
 use crate::utility::verify::Verifier;
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::MetadataExt;
@@ -984,15 +983,12 @@ fn write_file(
             Err(CopyError::interrupted())
         } else {
             match &mut source_data {
-                Source::File(file) => match file.read(&mut buffer) {
-                    Ok(count) => Ok(Cow::Borrowed(&buffer[..count])),
-                    Err(error) => Err(error.into()),
-                },
-                Source::Stream(stream) => stream.next(&options.abort).map(Cow::Owned),
+                Source::File(file) => file.read(&mut buffer).map_err(CopyError::from),
+                Source::Stream(stream) => stream.read(&mut buffer, &options.abort),
             }
         };
-        let data = match next {
-            Ok(data) => data,
+        let bytes_read = match next {
+            Ok(count) => count,
             Err(_) if options.abort.load(Ordering::Relaxed) => {
                 dest_file.flush()?;
                 drop(dest_file);
@@ -1000,11 +996,10 @@ fn write_file(
             }
             Err(error) => return Err(error),
         };
-        let bytes_read = data.len();
         if bytes_read == 0 {
             break;
         }
-        dest_file.write_all(&data)?;
+        dest_file.write_all(&buffer[..bytes_read])?;
 
         accumulated_bytes += bytes_read as u64;
         if accumulated_bytes >= update_threshold {

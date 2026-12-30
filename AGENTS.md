@@ -115,6 +115,8 @@ Every `unsafe` block needs a `SAFETY` comment, which clippy checks.
 - Overwrite consent and prompts: `src/utility/overwrite.rs`, tested on a pseudo-terminal in `tests/overwrite.rs`
 - Copy execution and cancellation: `src/core/copy.rs`
 - Linux fast path: `src/core/fast_copy.rs`
+- Files with holes: `src/core/sparse.rs`. Pipes and devices: `src/utility/stream.rs`; do
+  not wait for them with `poll`, which can miss the end of a pipe on macOS
 - Preservation logic: `src/utility/preserve.rs`
 - Error types: `src/error.rs`
 - Error codes, exit codes and hints: `src/problem.rs`. A hint is a command that is safe to run and never suggests `--yes`; one that repeats the user's command adds `--dry-run`, except for `--resume` after an interruption
