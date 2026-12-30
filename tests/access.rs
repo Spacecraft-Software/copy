@@ -194,3 +194,35 @@ fn other_hard_links_that_keep_the_old_content_are_named() {
         }
     }
 }
+
+#[test]
+fn access_rules_and_labels_are_copied_through_links() {
+    // Verifies: CPY-SRS-016, CPY-SRS-017
+    let list = acl(6, 4, 0, 4, 0);
+    for option in ["-p=mode", "-p=xattr", "-p=all"] {
+        // `link-a` stands for the source, and `link-b` for the destination.
+        for (from, to) in [("a", "link-b"), ("link-a", "b"), ("link-a", "link-b")] {
+            let dir = fixture();
+            let path = dir.path();
+            for name in ["a", "b"] {
+                std::os::unix::fs::symlink(name, path.join(format!("link-{name}"))).expect("link");
+            }
+            if xattr::set(path.join("a"), ACL, &list).is_err()
+                || xattr::set(path.join("a"), "user.label", b"new").is_err()
+            {
+                return;
+            }
+            let output = copy(path, &["-L", option, from, to]);
+            assert!(
+                output.status.success(),
+                "{option} {from} {to}: {}",
+                message(&output)
+            );
+            let (_, rules, label) = access(&path.join("b"));
+            assert_eq!(rules.as_deref(), Some(&list[..]), "{option} {from} {to}");
+            assert_eq!(label.is_some(), option != "-p=mode", "{option} {from} {to}");
+            let link = fs::symlink_metadata(path.join("link-b")).expect("metadata");
+            assert!(link.is_symlink());
+        }
+    }
+}
