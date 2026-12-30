@@ -187,6 +187,10 @@ the permission to create files in that directory.  The new file replaces the old
 one: it goes through a symbolic link, and has the old owner and mode where a copy
 without a check would keep them, but other hard links to the old file keep the old
 content, and its access control list and extended attributes are not carried over.
+Only the superuser can give a file to somebody else: when you replace a file of
+another user, the new one is yours.  It keeps the old group if you are in it,
+except with @option{-p=ownership}, which is on by default and asks for the group of
+the source.
 
 Without a name the algorithm is @code{xxh3}, which is built in and the fastest.
 It finds damage, but does not protect against somebody who changes files on

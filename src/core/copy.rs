@@ -723,8 +723,14 @@ fn keep_owner_and_mode(
     let new = staged.metadata()?;
     if !options.preserve.ownership && (new.uid(), new.gid()) != (old.uid(), old.gid()) {
         match chown(staged, Some(old.uid()), Some(old.gid())) {
-            // Only root can give files away. As with `mv`, it is ours then.
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
+            // Only root can give files away. It is ours then, but the group can
+            // stay if we are in it, so that its members do not lose the file.
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                match chown(staged, None, Some(old.gid())) {
+                    Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
+                    result => result?,
+                }
+            }
             result => result?,
         }
     }
