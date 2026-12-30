@@ -42,6 +42,8 @@ The `copy` fork, merged with upstream `cpx` 0.2.1.
   Before, the old file was lost.
 - `copy -b` onto a symbolic link replaces the link. Before, the link went to the
   backup name, and the copy was refused.
+- When the copy of a file fails, `-a` and `-p=links` leave its other hard links at
+  the destination alone. Before, they were deleted or linked to the old file.
 - `move --yes` with several sources stops when the destination is no longer a
   directory. Before, the files could replace each other.
 - `copy --resume` compares the content of files of the same size. Before, a file

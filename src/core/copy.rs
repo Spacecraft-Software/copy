@@ -364,7 +364,7 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
     // par_iter would hand one worker a contiguous chunk of the largest files
     // to copy sequentially while the others sit idle on the tail of small ones.
     let next = AtomicUsize::new(0);
-    let per_thread_errors: Vec<Vec<CopyError>> = pool.broadcast(|_| {
+    let per_thread_errors: Vec<Vec<(usize, CopyError)>> = pool.broadcast(|_| {
         let mut errors = Vec::new();
         loop {
             let i = next.fetch_add(1, Ordering::Relaxed);
@@ -399,7 +399,7 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
                     },
                     multi.as_ref(),
                 ),
-                Err(e) => errors.push(e.at(&task.source, &task.destination)),
+                Err(e) => errors.push((i, e.at(&task.source, &task.destination))),
             }
         }
         errors
@@ -408,12 +408,17 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
     let is_spoken = spoken.is_some();
     drop(spoken);
 
-    let (interruptions, errors): (Vec<_>, Vec<_>) = per_thread_errors
+    let mut failed = HashSet::new();
+    let (interruptions, mut errors): (Vec<_>, Vec<_>) = per_thread_errors
         .into_iter()
         .flatten()
+        .map(|(i, error)| {
+            failed.extend(plan.files.get(i).map(|task| task.destination.as_path()));
+            error
+        })
         .partition(|e| e.kind() == io::ErrorKind::Interrupted);
 
-    create_preserved_links(&plan, &settled, options)?;
+    errors.extend(create_preserved_links(&plan, &failed, &settled, options)?);
     preserve_directory_attrs(&plan, options)?;
 
     if !interruptions.is_empty() {
@@ -964,14 +969,27 @@ fn finish_file(
     Ok(())
 }
 
-/// --preserve=links: re-link files that were hard links of an already
-/// copied file. Runs after the copy phase so the link target exists.
+/// `--preserve=links`: link the other names of each file to its copy, which has
+/// to be there already. Where the copy failed, what is at these names stays, and
+/// an error for each is returned.
 fn create_preserved_links(
     plan: &CopyPlan,
+    failed: &HashSet<&Path>,
     settled: &Settled,
     options: &CopyOptions,
-) -> CopyResult<()> {
+) -> CopyResult<Vec<CopyError>> {
+    // Implements: CPY-SRS-077
+    let mut errors = Vec::new();
     for task in &plan.preserved_links {
+        if failed.contains(task.source.as_path()) {
+            errors.push(CopyError::refused(
+                &task.source,
+                &task.destination,
+                io::ErrorKind::Other,
+                "not linked, because the file was not copied",
+            ));
+            continue;
+        }
         let overwrites = settled.guard(&task.source, &task.destination, Effect::Relink, options)?;
         if task.destination.symlink_metadata().is_ok() {
             clear_destination(&task.source, &task.destination, options)
@@ -987,7 +1005,7 @@ fn create_preserved_links(
             overwrites,
         );
     }
-    Ok(())
+    Ok(errors)
 }
 
 /// Directory attributes go last and deepest-first: a read-only or

@@ -566,4 +566,10 @@ When @code{--verify} is given, @code{copy} shall leave what is at the destinatio
 @emph{Why:} A wrong copy that replaces a good file does more harm than no copy.
 @*CPY-NEED-002, mandatory, test, verified.
 
+@item CPY-SRS-077
+If the copy of a file fails, @code{copy} shall leave what is at the destinations of the other hard links to that file unchanged.
+
+@emph{Why:} They would be linked to a file that is old, incomplete or not there.
+@*CPY-NEED-002, mandatory, test, verified.
+
 @end table

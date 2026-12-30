@@ -841,3 +841,13 @@ source = "CPY-NEED-002"
 priority = "mandatory"
 method = "Test"
 status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-077"
+group = "Keeping data safe"
+text = "If the copy of a file fails, `copy` shall leave what is at the destinations of the other hard links to that file unchanged."
+rationale = "They would be linked to a file that is old, incomplete or not there."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"

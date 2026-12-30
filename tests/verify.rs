@@ -341,3 +341,24 @@ fn the_schema_names_both_spellings() {
         );
     }
 }
+
+#[test]
+fn a_failed_check_leaves_the_other_names_of_the_file_alone() {
+    // Verifies: CPY-SRS-077
+    let dir = TempDir::new().expect("temp dir");
+    let programs = fake_md5sum(dir.path(), UNRELIABLE);
+    fs::create_dir_all(dir.path().join("s")).expect("mkdir");
+    fs::create_dir_all(dir.path().join("d/s")).expect("mkdir");
+    fs::write(dir.path().join("s/a"), "new").expect("write");
+    fs::hard_link(dir.path().join("s/a"), dir.path().join("s/b")).expect("link");
+    for name in ["a", "b"] {
+        fs::write(dir.path().join("d/s").join(name), name).expect("write");
+    }
+    let args = ["--yes", "-a", "--verify=md5", "s", "d"];
+    let output = run_with("copy", dir.path(), Some(&programs), &args);
+    assert_eq!(output.status.code(), Some(1), "{}", message(&output));
+    for name in ["a", "b"] {
+        assert_eq!(read(dir.path().join("d/s").join(name)), name);
+        assert!(message(&output).contains(&format!("d/s/{name}")));
+    }
+}
