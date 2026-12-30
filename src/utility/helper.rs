@@ -428,6 +428,22 @@ pub fn parse_reflink_mode(s: &str) -> Option<ReflinkMode> {
     }
 }
 
+/// The result of a flush, where "not supported" is no error: some file systems,
+/// mostly in user space, cannot flush, and that is no reason to refuse them.
+pub fn supported(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(error)
+            if matches!(
+                error.raw_os_error(),
+                Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
+            ) =>
+        {
+            Ok(())
+        }
+        result => result,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

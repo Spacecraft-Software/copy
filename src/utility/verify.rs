@@ -10,6 +10,7 @@
 // Implements: CPY-SRS-073, CPY-SRS-074, CPY-SRS-075
 
 use crate::error::{CopyError, CopyResult};
+use crate::utility::helper::supported;
 use clap::ValueEnum;
 use std::fs::File;
 use std::io::{self, Read};
@@ -219,9 +220,14 @@ impl Verifier {
 
     /// Fail unless `destination` has the content of `source`.
     pub fn compare(&self, source: &Path, destination: &Path, abort: &AtomicBool) -> CopyResult<()> {
-        let copy = File::open(destination)?;
-        forget_cached(&copy);
-        let size = copy.metadata()?.len();
+        let refuse = |kind, reason| CopyError::refused(source, destination, kind, reason);
+        let failed = |error: io::Error| {
+            let reason = format!("copied, but could not be verified: {error}");
+            refuse(error.kind(), reason)
+        };
+        let copy = File::open(destination).map_err(failed)?;
+        forget_cached(&copy).map_err(failed)?;
+        let size = copy.metadata().map_err(failed)?.len();
         let (of_source, of_copy) = if size >= PARALLEL_MIN {
             std::thread::scope(|scope| {
                 let other = scope.spawn(|| self.digest(File::open(source)?, abort));
@@ -238,11 +244,6 @@ impl Verifier {
         if abort.load(Ordering::Relaxed) {
             return Err(CopyError::interrupted());
         }
-        let refuse = |kind, reason| CopyError::refused(source, destination, kind, reason);
-        let failed = |error: io::Error| {
-            let reason = format!("copied, but could not be verified: {error}");
-            refuse(error.kind(), reason)
-        };
         if of_source.map_err(failed)? != of_copy.map_err(failed)? {
             let name = self.algorithm.name();
             let reason = format!("the copy differs from the source: other {name} checksum");
@@ -320,15 +321,20 @@ fn digest_with(command: &str, input: Stdio, abort: &AtomicBool) -> io::Result<St
 }
 
 /// Make the next read of `file` come from the storage, not from memory, where
-/// the system allows it. Without it an error of the storage stays unseen.
-fn forget_cached(file: &File) {
-    // Only written data can be dropped. If it fails, the comparison still works.
-    let _ = file.sync_all();
+/// the system allows it.
+///
+/// # Errors
+/// The storage could not take the data. Memory may still hold it unharmed, so a
+/// comparison would not notice.
+fn forget_cached(file: &File) -> io::Result<()> {
+    supported(file.sync_all())?;
     #[cfg(target_os = "linux")]
     {
         use nix::fcntl::{PosixFadviseAdvice, posix_fadvise};
+        // Only advice: without it the comparison still works.
         let _ = posix_fadvise(file, 0, 0, PosixFadviseAdvice::POSIX_FADV_DONTNEED);
     }
+    Ok(())
 }
 
 #[cfg(test)]

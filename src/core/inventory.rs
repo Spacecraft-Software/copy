@@ -11,6 +11,7 @@
 
 use crate::error::{CopyError, CopyResult};
 use crate::utility::exclude::{ExcludeRules, should_exclude};
+use crate::utility::helper::supported;
 use std::collections::HashSet;
 use std::fs::{File, Metadata};
 use std::io;
@@ -119,9 +120,13 @@ impl<'a> Inventory<'a> {
         };
         #[cfg(target_os = "linux")]
         {
-            // A file without read permission cannot be opened to flush it.
-            if self.items.len() <= FLUSHED_SINGLY && flush_singly().is_ok() {
-                return Ok(());
+            if self.items.len() <= FLUSHED_SINGLY {
+                match flush_singly() {
+                    // A file without read permission cannot be opened. Any other
+                    // error counts: the system reports it only once.
+                    Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
+                    result => return result,
+                }
             }
             let directory = copied.parent().unwrap_or(copied);
             supported(nix::unistd::syncfs(File::open(directory)?).map_err(io::Error::from))
@@ -183,22 +188,6 @@ fn is_unchanged(before: &Metadata, now: &Metadata) -> bool {
 /// Wait until the storage has this file, or the entries of this directory.
 pub fn flush_one(path: &Path) -> io::Result<()> {
     supported(File::open(path)?.sync_all())
-}
-
-/// Some file systems, mostly in user space, cannot flush. That is no reason to
-/// refuse to work on them.
-fn supported(result: io::Result<()>) -> io::Result<()> {
-    match result {
-        Err(error)
-            if matches!(
-                error.raw_os_error(),
-                Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
-            ) =>
-        {
-            Ok(())
-        }
-        result => result,
-    }
 }
 
 #[cfg(test)]
