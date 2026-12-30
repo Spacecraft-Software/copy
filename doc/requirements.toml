@@ -851,3 +851,33 @@ source = "CPY-NEED-002"
 priority = "mandatory"
 method = "Test"
 status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-078"
+group = "Keeping data safe"
+text = "When `--verify` is given and a file is written to, `copy` shall keep the access rules and extended attributes that a copy without `--verify` keeps."
+rationale = "A file that is replaced must not be open to more or fewer people than before."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-079"
+group = "Keeping data safe"
+text = "If `copy --verify` cannot keep the owner, the group, the access rules or an extended attribute of a file, `copy` shall leave that file unchanged and exit with a code other than 0."
+rationale = "Nobody expects a check to change who can use a file."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-080"
+group = "Keeping data safe"
+text = "When `copy --verify` replaces a file that a copy without `--verify` writes to, `copy` shall name the file in a warning if other hard links to it keep the old content."
+rationale = "A copy without a check changes the content for all links."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"

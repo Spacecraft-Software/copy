@@ -61,7 +61,7 @@ pub const EXIT_CODES: [(&str, &str); 8] = [
 ];
 
 /// Codes of messages that are not errors, for `schema`.
-pub const MESSAGE_CODES: [(&str, &str); 10] = [
+pub const MESSAGE_CODES: [(&str, &str); 11] = [
     ("DEFAULTS", "there is no configuration file"),
     ("TUI_FALLBACK", "--format explore was replaced by json"),
     ("DRY_RUN", "what the dry run found"),
@@ -69,6 +69,10 @@ pub const MESSAGE_CODES: [(&str, &str); 10] = [
     ("ALREADY_COPIED", "files that --resume left alone"),
     ("KEPT", "a file that -n or -u left alone"),
     ("LINKS_CREATED", "how many links were made"),
+    (
+        "HARD_LINKS",
+        "other names of a replaced file that keep the old content",
+    ),
     ("SPECIAL_FILE", "a socket or device node was left out"),
     ("INCOMPLETE", "what an interrupted copy had reached"),
     (
@@ -297,6 +301,9 @@ fn copy_hint(error: &CopyError, code: &str, invocation: &Invocation) -> String {
             });
         }
         CopyError::PreserveFailed(PreserveError::UnsupportedAttribute(_)) => return help,
+        CopyError::AccessLost { .. } => {
+            return invocation.with_options("--dry-run --remove-destination");
+        }
         _ => {}
     }
     let paths = error.paths();

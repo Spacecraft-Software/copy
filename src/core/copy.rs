@@ -7,6 +7,7 @@ use crate::core::fast_copy::{FastCopy, fast_copy};
 
 use crate::error::{CopyError, CopyResult};
 use crate::report::{Action, Record, Reporter, Severity, printable};
+use crate::utility::access::Access;
 use crate::utility::backup::{create_backup, generate_backup_path};
 use crate::utility::helper::{
     BACKUP_IS_SOURCE, SAME_FILE, clear_destination, create_directories, create_fifo,
@@ -21,10 +22,11 @@ use crate::utility::preserve::{self, PreserveAttr};
 use crate::utility::progress_bar::{ProgressBarStyle, SpokenProgress};
 use crate::utility::verify::Verifier;
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
-use std::sync::Arc;
+use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::{path::Path, path::PathBuf};
 
 pub fn copy(source: &Path, destination: &Path, options: &CopyOptions) -> CopyResult<()> {
@@ -364,6 +366,7 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
     // par_iter would hand one worker a contiguous chunk of the largest files
     // to copy sequentially while the others sit idle on the tail of small ones.
     let next = AtomicUsize::new(0);
+    let split = Mutex::new(Vec::new());
     let per_thread_errors: Vec<Vec<(usize, CopyError)>> = pool.broadcast(|_| {
         let mut errors = Vec::new();
         loop {
@@ -381,6 +384,7 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
                 overall_pb.as_deref(),
                 &completed_files,
                 plan.total_files,
+                &split,
                 &settled,
                 options,
             );
@@ -418,7 +422,9 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
         })
         .partition(|e| e.kind() == io::ErrorKind::Interrupted);
 
-    errors.extend(create_preserved_links(&plan, &failed, &settled, options)?);
+    let linked = create_preserved_links(&plan, &failed, &split, &settled, options);
+    report_split(split, reporter);
+    errors.extend(linked?);
     preserve_directory_attrs(&plan, options)?;
 
     if !interruptions.is_empty() {
@@ -458,6 +464,35 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
     settled.finish()
 }
 
+/// Warn about files whose other names keep the old content.
+fn report_split(split: Mutex<Vec<Split>>, reporter: &Reporter) {
+    // Implements: CPY-SRS-080
+    let split = split.into_inner().unwrap_or_else(PoisonError::into_inner);
+    // Each replaced name takes one link away, so the first one saw them all.
+    let mut files: HashMap<_, (u64, u64)> = HashMap::new();
+    for old in &split {
+        let (links, replaced) = files.entry((old.device, old.inode)).or_default();
+        *links = old.links.max(*links);
+        *replaced += 1;
+    }
+    for old in &split {
+        let is_split = files
+            .get(&(old.device, old.inode))
+            .is_some_and(|(links, replaced)| links > replaced);
+        if is_split && let Some(name) = &old.name {
+            reporter.message(
+                Severity::Warn,
+                "HARD_LINKS",
+                &format!(
+                    "`{}` had other hard links, which keep the old content",
+                    printable(name)
+                ),
+                None,
+            );
+        }
+    }
+}
+
 fn links_created(reporter: &Reporter, count: usize, kind: &str) {
     let links = if count == 1 { "link" } else { "links" };
     let message = format!("created {count} {kind} {links}");
@@ -476,6 +511,7 @@ fn copy_core(
     overall_pb: Option<&ProgressBar>,
     completed_files: &AtomicUsize,
     total_files: usize,
+    split: &Mutex<Vec<Split>>,
     settled: &Settled,
     options: &CopyOptions,
 ) -> CopyResult<bool> {
@@ -512,6 +548,7 @@ fn copy_core(
         overall_pb,
         completed_files,
         total_files,
+        split,
     };
     let file = SourceFile {
         size: file_size,
@@ -602,7 +639,7 @@ fn copy_core(
         }
     }
 
-    write_file(source, destination, &file, &progress, options)?;
+    write_file(source, destination, &file, None, &progress, options)?;
     Ok(overwrites)
 }
 
@@ -619,6 +656,28 @@ struct Progress<'a> {
     overall_pb: Option<&'a ProgressBar>,
     completed_files: &'a AtomicUsize,
     total_files: usize,
+    /// `--verify`: the existing files that were replaced.
+    split: &'a Mutex<Vec<Split>>,
+}
+
+/// A name that no longer stands for the old file.
+struct Split {
+    /// None if `--preserve=links` replaced it, as it does without a check.
+    name: Option<PathBuf>,
+    device: u64,
+    inode: u64,
+    links: u64,
+}
+
+impl Split {
+    fn new(name: Option<&Path>, old: &std::fs::Metadata) -> Self {
+        Self {
+            name: name.map(Path::to_path_buf),
+            device: old.dev(),
+            inode: old.ino(),
+            links: old.nlink(),
+        }
+    }
 }
 
 /// What was at the destination before the copy.
@@ -667,15 +726,20 @@ fn copy_verified(
     // through a symbolic link, and only with the permission to write.
     let mut target = destination.to_path_buf();
     let mut written_to = None;
+    let access_lost = |lost| CopyError::AccessLost {
+        source: source.to_path_buf(),
+        destination: destination.to_path_buf(),
+        lost,
+    };
     if let Some(entry) = &replaced.entry
         && backup_path.is_none()
         && !options.remove_destination
     {
         let opened = std::fs::OpenOptions::new().write(true).open(destination);
-        match opened.and_then(|opened| opened.metadata()) {
-            Ok(metadata) => {
+        match opened {
+            Ok(opened) => {
                 target = destination.canonicalize()?;
-                written_to = Some(metadata);
+                written_to = Some(Access::of(&opened).map_err(access_lost)?);
             }
             Err(error)
                 if entry.is_symlink()
@@ -696,10 +760,27 @@ fn copy_verified(
     let staging = create_staging(parent).map_err(|error| CopyError::path(parent, error))?;
     let staged = staging.join("file");
     let put_in_place = || {
-        write_file(source, &staged, file, progress, options)?;
-        if let Some(old) = &written_to {
-            keep_owner_and_mode(old, &staged, options)?;
+        // Find out with an empty file, and not after a long copy.
+        if let Some(old) = &written_to
+            && !old.is_ordinary(&staging.metadata()?)
+        {
+            let probe = staging.join("probe");
+            std::fs::File::create(&probe)?;
+            old.give(&probe).map_err(access_lost)?;
+            std::fs::remove_file(&probe)?;
         }
+        let keep = |staged: &Path| match &written_to {
+            Some(old) => old.give(staged).map_err(access_lost),
+            None => Ok(()),
+        };
+        write_file(
+            source,
+            &staged,
+            file,
+            written_to.is_some().then_some(&keep),
+            progress,
+            options,
+        )?;
         if options.abort.load(Ordering::Relaxed) {
             return Err(CopyError::interrupted());
         }
@@ -710,42 +791,17 @@ fn copy_verified(
         if let Some(backup_path) = &backup_path {
             create_backup(destination, backup_path)?;
         }
-        std::fs::rename(&staged, &target).map_err(CopyError::from)
+        std::fs::rename(&staged, &target)?;
+        if let Some(old) = &written_to
+            && let Ok(mut split) = progress.split.lock()
+        {
+            split.push(Split::new(Some(destination), old.metadata()));
+        }
+        Ok(())
     };
     let result = put_in_place();
     remove_staging(&staging, &options.reporter);
     result.map_err(|error| error.renamed(&staged, destination))
-}
-
-/// A file that is written to keeps its owner and mode, unless the source's are
-/// asked for.
-fn keep_owner_and_mode(
-    old: &std::fs::Metadata,
-    staged: &Path,
-    options: &CopyOptions,
-) -> io::Result<()> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
-    let new = staged.metadata()?;
-    if !options.preserve.ownership && (new.uid(), new.gid()) != (old.uid(), old.gid()) {
-        match chown(staged, Some(old.uid()), Some(old.gid())) {
-            // Only root can give files away. It is ours then, but the group can
-            // stay if we are in it, so that its members do not lose the file.
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                match chown(staged, None, Some(old.gid())) {
-                    Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
-                    result => result?,
-                }
-            }
-            result => result?,
-        }
-    }
-    // `finish_file` made it read-only when the source is.
-    if !options.preserve.mode && new.mode() & 0o200 != 0 {
-        // Writing to a file takes the special bits away.
-        let mode = old.mode() & 0o777;
-        std::fs::set_permissions(staged, std::fs::Permissions::from_mode(mode))?;
-    }
-    Ok(())
 }
 
 /// GNU cp refuses to create the target of a dangling destination symlink.
@@ -758,11 +814,16 @@ fn dangling_symlink_error(source: &Path, destination: &Path) -> CopyError {
     )
 }
 
-/// Copy the content and the attributes, and check them if asked.
+/// Gives the new file what the old one had.
+type Keep<'a> = &'a dyn Fn(&Path) -> CopyResult<()>;
+
+/// Copy the content and the attributes, and check them if asked. `keep` comes
+/// after the check and before the attributes of the source.
 fn write_file(
     source: &Path,
     destination: &Path,
     file: &SourceFile,
+    keep: Option<Keep>,
     progress: &Progress,
     options: &CopyOptions,
 ) -> CopyResult<()> {
@@ -776,6 +837,7 @@ fn write_file(
         overall_pb,
         completed_files,
         total_files,
+        ..
     } = progress;
     if let Some(reflink_mode) = options.reflink {
         use crate::cli::args::ReflinkMode;
@@ -793,6 +855,9 @@ fn write_file(
                         pb.inc(file_size);
                     }
                     verify(source, destination, options)?;
+                    if let Some(keep) = keep {
+                        keep(destination)?;
+                    }
                     if options.preserve != PreserveAttr::none() {
                         preserve::apply_preserve_attrs(source, destination, options.preserve)
                             .map_err(CopyError::from)?;
@@ -835,7 +900,7 @@ fn write_file(
         )? {
             FastCopy::Done => {
                 finish_file_bar(multi, file_pb);
-                finish_file(source, destination, file_mode, options)?;
+                finish_file(source, destination, file_mode, keep, options)?;
                 update_progress(overall_pb, completed_files, total_files, options);
                 return Ok(());
             }
@@ -922,7 +987,7 @@ fn write_file(
     dest_file.flush()?;
     finish_file_bar(multi, file_pb);
 
-    finish_file(source, destination, file_mode, options)?;
+    finish_file(source, destination, file_mode, keep, options)?;
     update_progress(overall_pb, completed_files, total_files, options);
     Ok(())
 }
@@ -953,15 +1018,26 @@ fn finish_file(
     source: &Path,
     destination: &Path,
     file_mode: u32,
+    keep: Option<Keep>,
     options: &CopyOptions,
 ) -> CopyResult<()> {
     verify(source, destination, options)?;
+    if let Some(keep) = keep {
+        keep(destination)?;
+    }
     if options.preserve != PreserveAttr::none() {
         preserve::apply_preserve_attrs(source, destination, options.preserve)
             .map_err(CopyError::from)?;
     }
+    // An old file has its own mode, and only a read-only source changes that.
     #[cfg(unix)]
-    if file_mode & added_mode(options) != added_mode(options) && !options.preserve.mode {
+    let added = if keep.is_some() {
+        0o200
+    } else {
+        added_mode(options)
+    };
+    #[cfg(unix)]
+    if file_mode & added != added && !options.preserve.mode {
         use std::os::unix::fs::PermissionsExt;
         let mode = file_mode & !process_umask();
         std::fs::set_permissions(destination, std::fs::Permissions::from_mode(mode))?;
@@ -975,6 +1051,7 @@ fn finish_file(
 fn create_preserved_links(
     plan: &CopyPlan,
     failed: &HashSet<&Path>,
+    split: &Mutex<Vec<Split>>,
     settled: &Settled,
     options: &CopyOptions,
 ) -> CopyResult<Vec<CopyError>> {
@@ -991,9 +1068,14 @@ fn create_preserved_links(
             continue;
         }
         let overwrites = settled.guard(&task.source, &task.destination, Effect::Relink, options)?;
-        if task.destination.symlink_metadata().is_ok() {
+        if let Ok(old) = task.destination.symlink_metadata() {
             clear_destination(&task.source, &task.destination, options)
                 .map_err(|e| e.at(&task.source, &task.destination))?;
+            if options.verify.is_some()
+                && let Ok(mut split) = split.lock()
+            {
+                split.push(Split::new(None, &old));
+            }
         }
         std::fs::hard_link(&task.source, &task.destination)
             .map_err(|e| CopyError::from(e).at(&task.source, &task.destination))?;
@@ -1119,8 +1201,9 @@ mod tests {
             overall_pb: None,
             completed_files: &AtomicUsize::new(0),
             total_files: 1,
+            split: &Mutex::new(Vec::new()),
         };
-        write_file(&source, &copy, &file, &progress, &options).unwrap();
+        write_file(&source, &copy, &file, None, &progress, &options).unwrap();
         let mode = fs::metadata(&copy).unwrap().permissions().mode();
         assert_eq!(mode & 0o700, 0, "{mode:o}");
     }
