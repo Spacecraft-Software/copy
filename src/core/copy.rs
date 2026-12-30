@@ -122,7 +122,14 @@ fn execute_copy(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
             errors.append(&mut left_out);
             Err(CopyError::Several(errors))
         }
-        Err(error) => Err(error),
+        // Nothing was copied, or not all was tried.
+        Err(error @ CopyError::NeedsConsent(_)) => Err(error),
+        Err(error) if error.kind() == io::ErrorKind::Interrupted => Err(error),
+        Err(error) if left_out.is_empty() => Err(error),
+        Err(error) => {
+            left_out.insert(0, error);
+            Err(CopyError::Several(left_out))
+        }
     }
 }
 

@@ -208,6 +208,30 @@ fn a_link_that_cannot_be_followed_does_not_stop_the_others() {
     assert!(run("copy", path, &without));
 }
 
+/// The error of the only file hid the one of the link.
+#[test]
+fn every_item_that_failed_is_named() {
+    // Verifies: CPY-SRS-040
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path();
+    fs::create_dir(path.join("tree")).expect("mkdir");
+    fs::write(path.join("tree/f"), "F").expect("write");
+    symlink("missing", path.join("tree/broken")).expect("symlink");
+    fs::create_dir_all(path.join("out/tree/f")).expect("mkdir");
+
+    let output = cargo_bin_cmd!("copy")
+        .args(["-r", "-L", "--yes", "tree", "out"])
+        .env("HOME", path)
+        .env("XDG_CONFIG_HOME", path)
+        .current_dir(path)
+        .output()
+        .expect("copy runs");
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(message.contains("tree/broken"), "{message}");
+    assert!(message.contains("tree/f"), "{message}");
+}
+
 /// The library that lists a tree leaves these out unless told otherwise.
 #[test]
 fn hidden_and_ignored_files_are_copied() {
