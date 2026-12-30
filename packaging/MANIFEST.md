@@ -52,7 +52,8 @@ computer were identical. Other computers were not compared.
   writes the matrix.
 - Every pair of options in every case: 290,724 cases of `copy`, 28,560 of `move`.
 - GNU `cp` tests: 51 pass, 9 known differences, 10 skipped.
-- The tests also pass in a release build with overflow checks.
+- The tests also pass in a release build with overflow checks, and on macOS 26 with an
+  Intel and an ARM processor. The two rows above were run on Linux only.
 - No mutation tests were made, and a real power cut was not tried.
 
 ## Validation
@@ -65,22 +66,23 @@ used and removed again: ask before overwriting, copy with `--verify`, move.
 | Nix | x86_64, new profile | Passed, with the tests |
 | Guix 1.5.0 | x86_64, new profile | Passed, with the tests |
 | Arch Linux | x86_64, new container | Passed, with the tests |
-| Static programs | x86_64 (Alpine Linux); aarch64 and armv7 in an emulator | Passed |
+| Static programs | x86_64 and aarch64 machines; armv7 in an emulator | Passed |
+| Programs for macOS | macOS 26, Intel | Passed |
 
 ## Budgets
 
 | Limit | Measured | Margin |
 |---|---|---|
-| Program file, 5 MiB | `copy` 4.34, `move` 4.27 MiB | 13% and 15%, amber: the next large feature will not fit |
-| One byte, 10 ms | 2.0 ms | 80%, green |
+| Program file, 5 MiB | `copy` 4.37, `move` 4.30 MiB | 13% and 14%, amber: the next large feature will not fit |
+| One byte, 10 ms | 2.1 ms | 79%, green |
 | Memory for a large tree, 64 MiB | 10.5 MiB | 84%, green |
 | 10,000 files of 4 KiB, 1 s | 0.07 s | 93%, green |
-| One file of 1 GiB, 1 s | 0.38 s | 62%, green |
+| One file of 1 GiB, 1 s | 0.40 s | 60%, green |
 | Allocations for one byte, 10,000 | 1,367 | 86%, green |
 
 ## Known issues
 
-- macOS: experimental. Its programs are not signed by a registered developer, so macOS
+- macOS: experimental. The program for ARM was built on an Intel Mac. The programs are not signed by a registered developer, so macOS
   may block a file that a browser downloaded; `install.sh` and `curl` avoid that.
   Access control lists are not carried over there.
 - `copy --verify` needs free space for a second copy of each file it replaces.
