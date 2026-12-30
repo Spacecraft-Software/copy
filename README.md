@@ -44,14 +44,13 @@
 ## Installation
 
 ### Quick Install
+This needs [Rust](https://rustup.rs) 1.88 or later, and installs `copy` and `move`:
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Spacecraft-Software/copy/main/install.sh | bash
+cargo install --locked --git https://github.com/Spacecraft-Software/copy copy
 ```
 
-Or with wget:
-```bash
-wget -qO- https://raw.githubusercontent.com/Spacecraft-Software/copy/main/install.sh | bash
-```
+> **Do not use `install.sh` yet.** It installs the newest release, v0.1.5. That
+> release has no `move`, and its `copy` overwrites files without asking.
 
 ### Arch Linux (AUR)
 A first-party PKGBUILD lives in [`packaging/aur/`](packaging/aur/). Build and install it from a checkout:
@@ -88,13 +87,13 @@ package for your distribution).
 
 ### From Source
 ```bash
-cargo install --git https://github.com/Spacecraft-Software/copy
+cargo install --locked --git https://github.com/Spacecraft-Software/copy copy
 copy --version
 ```
 
 ### Pre-built Binaries
 
-Prebuilt Linux binaries are attached to each [release](https://github.com/Spacecraft-Software/copy/releases). The current release is **v0.1.5**:
+Prebuilt Linux binaries are attached to each [release](https://github.com/Spacecraft-Software/copy/releases). The newest release is **v0.1.5**. It is older than this page: it has no `move`, and its `copy` overwrites files without asking.
 
 | Target | Asset |
 |--------|-------|

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 # copy + move installer script
-# Usage: curl -fsSL https://raw.githubusercontent.com/Spacecraft-Software/copy/main/install.sh | bash
+# Usage: curl -fsSL https://raw.githubusercontent.com/Spacecraft-Software/copy/spacecraft/install.sh | bash
 
 REPO="Spacecraft-Software/copy"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/bin}"
@@ -101,6 +101,10 @@ install_binaries() {
         fi
 
         tar xzf "$tmp_dir/$tarball_name" -C "$tmp_dir"
+    done
+
+    # Only now, so that a missing file leaves the old programs in place.
+    for bin in $BINARIES; do
         cp "$tmp_dir/$bin" "$INSTALL_DIR/$bin"
         chmod +x "$INSTALL_DIR/$bin"
         info "✓ $bin v$version installed to $INSTALL_DIR/$bin"

@@ -88,15 +88,14 @@ if [ -z "$COPY_PATH" ]; then
     echo "  • /usr/bin/copy"
     echo "  • <repo>/copy, <repo>/target/release/copy, <repo>/target/debug/copy"
     echo ""
-    echo -e "${YELLOW}Install copy using one of:${NC}"
-    echo "  curl -fsSL https://raw.githubusercontent.com/Spacecraft-Software/copy/main/install.sh | bash"
-    echo "  cargo install copy"
+    echo -e "${YELLOW}Install copy using:${NC}"
+    echo "  cargo install --locked --git https://github.com/Spacecraft-Software/copy copy"
     echo ""
     read -p "Would you like to install copy now? (Y/n): " -n 1 -r
     echo
     if [[ ! $REPLY =~ ^[Nn]$ ]]; then
         echo -e "${BLUE}Installing copy...${NC}"
-        curl -fsSL https://raw.githubusercontent.com/Spacecraft-Software/copy/main/install.sh | bash
+        cargo install --locked --git https://github.com/Spacecraft-Software/copy copy
         echo ""
         COPY_PATH="$(find_copy || true)"
         if [ -z "$COPY_PATH" ]; then

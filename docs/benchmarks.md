@@ -87,7 +87,7 @@ rsync:
 
 ---
 
-See all hyperfine reports(cp,rsync,xcp) here https://github.com/Spacecraft-Software/copy/tree/main/benchmarks
+See all hyperfine reports(cp,rsync,xcp) here https://github.com/Spacecraft-Software/copy/tree/spacecraft/benchmarks
 
 ## Why faster ?
 

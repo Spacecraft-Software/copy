@@ -47,6 +47,9 @@ date.
 mode off for `cargo test` and `cargo run`, so both print the usual text also when
 an agent runs them.
 
+`spacecraft` is the default branch, so visitors and the install commands get our work.
+`main` only mirrors upstream: never link to it.
+
 GitHub Actions runs most of these on every pull request to `spacecraft`
 (`.github/workflows/ci.yml`), and a pull request is merged only when they pass.
 CI does not run the pairs of options, the fuzzing, the budgets or the Nix build,

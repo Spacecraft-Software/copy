@@ -53,6 +53,9 @@ The `copy` fork, merged with upstream `cpx` 0.2.1.
 - The oldest Rust version that builds the programs is 1.88, not 1.85.
 - The repository moved to <https://github.com/Spacecraft-Software/copy>. The old
   address leads there.
+- `spacecraft` is the default branch now. The install commands took the code of
+  upstream before.
+- `install.sh` changes nothing when a program is missing from the release.
 - A failed backup or destination removal now stops that file's copy.
 - A recursive copy that leaves out a socket or device node, a POSIX ACL that
   cannot be preserved, and a failing sparse-file probe no longer end in success.
