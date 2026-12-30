@@ -89,7 +89,7 @@ impl ConfigCommand {
 
 /// Write the default configuration for this user. Returns its path.
 fn init_config(force: bool, dry_run: bool) -> CliResult<PathBuf> {
-    let directory = dirs::config_dir()
+    let directory = crate::config::loader::user_directory()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home directory is known"))?
         .join("copy");
     let path = directory.join("copyconfig.toml");

@@ -652,14 +652,21 @@ fn print0_gives_exact_paths() {
     use std::os::unix::ffi::OsStrExt;
 
     let dir = fixture();
-    let name = OsStr::from_bytes(b"n\xff\n1");
+    // macOS refuses names that are not UTF-8.
+    let bytes: &[u8] = if cfg!(target_os = "macos") {
+        b"n\n1"
+    } else {
+        b"n\xff\n1"
+    };
+    let name = OsStr::from_bytes(bytes);
     fs::write(dir.path().join(name), "x").expect("write");
     fs::create_dir(dir.path().join("dst")).expect("mkdir");
     let mut command = command("copy", dir.path(), &["-0"]);
     let output = command.arg(name).args(["a", "dst"]).output().expect("runs");
     let mut paths: Vec<_> = output.stdout.split(|byte| *byte == 0).collect();
     paths.sort();
-    assert_eq!(paths, [&b""[..], b"dst/a", b"dst/n\xff\n1"]);
+    let copied = [&b"dst/"[..], bytes].concat();
+    assert_eq!(paths, [&b""[..], b"dst/a", &copied]);
 
     // Such a name before a word like `schema` makes that word a file name too.
     let mut command = self::command("copy", dir.path(), &[]);
@@ -811,9 +818,10 @@ fn answering_no_and_being_stopped_have_their_own_codes() {
         let id = child.id().to_string();
         let sent = Command::new("kill").args([signal, &id]).status();
         assert!(sent.expect("kill runs").success());
+        // Read first: macOS drops what is unread when the program ends.
+        let shown = rest_of(screen);
         assert_eq!(child.wait().expect("wait").code(), Some(exit_code));
         // Colors may stand between the tag and the text.
-        let shown = rest_of(screen);
         assert!(shown.contains("[ERROR]"), "{shown}");
         assert!(shown.contains("interrupted; files"), "{shown}");
     }

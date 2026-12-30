@@ -1,8 +1,10 @@
 // Implements: CPY-SRS-014, CPY-SRS-020
 
 use crate::cli::args::CopyOptions;
+use crate::core::sparse::{copy_sparse, is_sparse};
 use crate::error::{CopyError, CopyResult};
-use crate::utility::helper::{create_with_mode, discard_incomplete, open_source};
+use crate::utility::helper::{create_with_mode, discard_incomplete};
+use crate::utility::stream::{Source, open_source};
 use indicatif::ProgressBar;
 use nix::fcntl::copy_file_range;
 use std::io;
@@ -15,8 +17,7 @@ pub enum FastCopy {
     /// copy_file_range is not usable here; the caller copies through
     /// userspace with these already-open files (reopening the destination
     /// could fail, e.g. it was just created read-only from a 0444 source).
-    /// The flag says that the source is a pipe or a device.
-    Fallback(std::fs::File, std::fs::File, bool),
+    Fallback(Source, std::fs::File),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -30,7 +31,7 @@ pub fn fast_copy(
     file_pb: Option<&ProgressBar>,
     options: &CopyOptions,
 ) -> CopyResult<FastCopy> {
-    let (src_file, is_stream) = open_source(source, file_size, &options.abort)?;
+    let source_data = open_source(source, file_size, &options.abort)?;
     if options.remove_destination {
         let exists = std::fs::exists(destination).unwrap_or(false);
 
@@ -61,9 +62,10 @@ pub fn fast_copy(
         }
         Err(e) => return Err(CopyError::from(e)),
     };
-    if is_stream {
-        return Ok(FastCopy::Fallback(src_file, dest_file, true));
-    }
+    let src_file = match source_data {
+        Source::File(file) => file,
+        Source::Stream(_) => return Ok(FastCopy::Fallback(source_data, dest_file)),
+    };
     const TARGET_UPDATES: u64 = 128;
     const MIN_CHUNK: usize = 4 * 1024 * 1024;
     let chunk_size = std::cmp::max(MIN_CHUNK, (file_size / TARGET_UPDATES) as usize);
@@ -73,8 +75,24 @@ pub fn fast_copy(
         && dest_file.metadata().map(|m| m.is_file()).unwrap_or(false)
         && is_sparse(&src_file, file_size)
     {
+        let copy_range = |from: &_, to: &_, position: i64, want| {
+            let (mut pos_in, mut pos_out) = (position, position);
+            Ok(copy_file_range(
+                from,
+                Some(&mut pos_in),
+                to,
+                Some(&mut pos_out),
+                want,
+            )?)
+        };
         return match copy_sparse(
-            &src_file, &dest_file, file_size, chunk_size, overall_pb, file_pb, options,
+            &src_file,
+            &dest_file,
+            file_size,
+            chunk_size,
+            [overall_pb, file_pb],
+            options,
+            copy_range,
         )? {
             true => Ok(FastCopy::Done),
             false => Ok(rewind(src_file, dest_file)?),
@@ -121,93 +139,5 @@ fn rewind(mut src_file: std::fs::File, mut dest_file: std::fs::File) -> io::Resu
     src_file.seek(SeekFrom::Start(0))?;
     let _ = dest_file.set_len(0);
     let _ = dest_file.seek(SeekFrom::Start(0));
-    Ok(FastCopy::Fallback(src_file, dest_file, false))
-}
-
-fn lseek(file: &std::fs::File, offset: i64, whence: i32) -> io::Result<i64> {
-    use std::os::fd::AsRawFd;
-    // lseek64: off_t is 32 bits on some 32-bit glibc targets (armv7).
-    // SAFETY: the call takes numbers only, and `file` keeps the descriptor open.
-    let r = unsafe { libc::lseek64(file.as_raw_fd(), offset as libc::off64_t, whence) };
-    if r >= 0 {
-        Ok(r as i64)
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
-
-/// A file is sparse when its first hole starts before its end. The probe
-/// moves the file offset, so it is reset for the offset-based copy loop.
-fn is_sparse(src_file: &std::fs::File, file_size: u64) -> bool {
-    let sparse =
-        matches!(lseek(src_file, 0, libc::SEEK_HOLE), Ok(hole) if (hole as u64) < file_size);
-    // A failed rewind only matters to the copy loop, which uses its own offsets
-    // or rewinds again before the buffered fallback.
-    let _ = lseek(src_file, 0, libc::SEEK_SET);
-    sparse
-}
-
-/// Copy only the data extents (SEEK_DATA/SEEK_HOLE) so holes stay holes,
-/// like GNU cp's --sparse=auto, then size the destination with ftruncate.
-fn copy_sparse(
-    src_file: &std::fs::File,
-    dest_file: &std::fs::File,
-    file_size: u64,
-    chunk_size: usize,
-    overall_pb: Option<&ProgressBar>,
-    file_pb: Option<&ProgressBar>,
-    options: &CopyOptions,
-) -> CopyResult<bool> {
-    let mut offset: i64 = 0;
-    while (offset as u64) < file_size {
-        let data_start = match lseek(src_file, offset, libc::SEEK_DATA) {
-            Ok(start) => start,
-            // ENXIO: only holes remain.
-            Err(e) if e.raw_os_error() == Some(libc::ENXIO) => break,
-            // Any other failure says nothing about the data: copy it all.
-            Err(_) => return Ok(false),
-        };
-        let data_end = lseek(src_file, data_start, libc::SEEK_HOLE).unwrap_or(file_size as i64);
-        let skipped = (data_start - offset) as u64;
-        if let Some(pb) = overall_pb {
-            pb.inc(skipped);
-        }
-        if let Some(pb) = file_pb {
-            pb.inc(skipped);
-        }
-        let mut pos_in = data_start;
-        let mut pos_out = data_start;
-        while pos_in < data_end {
-            if options.abort.load(Ordering::Relaxed) {
-                return Err(CopyError::Io(io::Error::new(
-                    io::ErrorKind::Interrupted,
-                    "Operation aborted by user",
-                )));
-            }
-            let want = std::cmp::min(chunk_size as i64, data_end - pos_in) as usize;
-            match copy_file_range(
-                src_file,
-                Some(&mut pos_in),
-                dest_file,
-                Some(&mut pos_out),
-                want,
-            ) {
-                // The source ran out inside a data extent (it changed under
-                // us): recopy the whole file rather than leave a hole.
-                Ok(0) => return Ok(false),
-                Ok(copied) => {
-                    if let Some(pb) = overall_pb {
-                        pb.inc(copied as u64);
-                    }
-                    if let Some(pb) = file_pb {
-                        pb.inc(copied as u64);
-                    }
-                }
-                Err(_) => return Ok(false),
-            }
-        }
-        offset = data_end;
-    }
-    dest_file.set_len(file_size)?;
-    Ok(true)
+    Ok(FastCopy::Fallback(Source::File(src_file), dest_file))
 }

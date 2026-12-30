@@ -12,7 +12,7 @@ use crate::utility::backup::{create_backup, generate_backup_path};
 use crate::utility::helper::{
     BACKUP_IS_SOURCE, SAME_FILE, clear_destination, create_directories, create_fifo,
     create_hardlink, create_staging, create_symlink, discard_incomplete, process_umask,
-    remove_staging, same_dir_entry, same_file, truncate_filename, wait_for_data,
+    remove_staging, same_dir_entry, same_file, truncate_filename,
 };
 use crate::utility::overwrite::{Action as Effect, Settled, announce, occupied, settle};
 use crate::utility::preprocess::{
@@ -20,8 +20,12 @@ use crate::utility::preprocess::{
 };
 use crate::utility::preserve::{self, PreserveAttr};
 use crate::utility::progress_bar::{ProgressBarStyle, SpokenProgress};
+use crate::utility::stream::Source;
+#[cfg(not(target_os = "linux"))]
+use crate::utility::stream::open_source;
 use crate::utility::verify::Verifier;
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::MetadataExt;
@@ -884,7 +888,7 @@ fn write_file(
     let create_mode = file_mode | added_mode(options);
 
     #[cfg(target_os = "linux")]
-    let (mut src_file, dest_file, is_stream) = {
+    let (mut source_data, dest_file) = {
         if options.abort.load(Ordering::Relaxed) {
             return Err(CopyError::interrupted());
         }
@@ -904,16 +908,18 @@ fn write_file(
                 update_progress(overall_pb, completed_files, total_files, options);
                 return Ok(());
             }
-            FastCopy::Fallback(src_file, dest_file, is_stream) => (src_file, dest_file, is_stream),
+            FastCopy::Fallback(source_data, dest_file) => (source_data, dest_file),
         }
     };
 
     #[cfg(not(target_os = "linux"))]
-    let (mut src_file, dest_file, is_stream) = {
-        use crate::utility::helper::{create_with_mode, open_source};
-        let _ = maybe_sparse; // only the Linux fast path can preserve holes
-        let (src_file, is_stream) = open_source(source, file_size, &options.abort)?;
-        let dest_file = match create_with_mode(destination, create_mode) {
+    let (mut source_data, dest_file) = {
+        use crate::core::sparse::{copy_sparse, copy_through_buffer, is_sparse};
+        use crate::utility::helper::create_with_mode;
+        use std::io::{Seek, SeekFrom};
+
+        let mut source_data = open_source(source, file_size, &options.abort)?;
+        let mut dest_file = match create_with_mode(destination, create_mode) {
             Ok(file) => file,
             Err(_e) if options.force => {
                 std::fs::remove_file(destination)?;
@@ -921,7 +927,32 @@ fn write_file(
             }
             Err(e) => return Err(CopyError::Io(e)),
         };
-        (src_file, dest_file, is_stream)
+        if let Source::File(src_file) = &mut source_data
+            && maybe_sparse
+            && dest_file.metadata().is_ok_and(|data| data.is_file())
+            && is_sparse(src_file, file_size)
+        {
+            const CHUNK: usize = 4 * 1024 * 1024;
+            let bars = [overall_pb, file_pb.as_ref()];
+            if copy_sparse(
+                src_file,
+                &dest_file,
+                file_size,
+                CHUNK,
+                bars,
+                options,
+                copy_through_buffer,
+            )? {
+                finish_file_bar(multi, file_pb);
+                finish_file(source, destination, file_mode, keep, options)?;
+                update_progress(overall_pb, completed_files, total_files, options);
+                return Ok(());
+            }
+            src_file.seek(SeekFrom::Start(0))?;
+            dest_file.set_len(0)?;
+            dest_file.seek(SeekFrom::Start(0))?;
+        }
+        (source_data, dest_file)
     };
 
     let buffer_size: usize = if file_size < 1024 * 1024 {
@@ -949,19 +980,31 @@ fn write_file(
     let mut accumulated_bytes = 0u64;
 
     loop {
-        if options.abort.load(Ordering::Relaxed)
-            || is_stream && !wait_for_data(&src_file, &options.abort)?
-        {
-            dest_file.flush()?;
-            drop(dest_file);
-            return Err(discard_incomplete(destination, &options.reporter));
-        }
-
-        let bytes_read = src_file.read(&mut buffer)?;
+        let next = if options.abort.load(Ordering::Relaxed) {
+            Err(CopyError::interrupted())
+        } else {
+            match &mut source_data {
+                Source::File(file) => match file.read(&mut buffer) {
+                    Ok(count) => Ok(Cow::Borrowed(&buffer[..count])),
+                    Err(error) => Err(error.into()),
+                },
+                Source::Stream(stream) => stream.next(&options.abort).map(Cow::Owned),
+            }
+        };
+        let data = match next {
+            Ok(data) => data,
+            Err(_) if options.abort.load(Ordering::Relaxed) => {
+                dest_file.flush()?;
+                drop(dest_file);
+                return Err(discard_incomplete(destination, &options.reporter));
+            }
+            Err(error) => return Err(error),
+        };
+        let bytes_read = data.len();
         if bytes_read == 0 {
             break;
         }
-        dest_file.write_all(&buffer[..bytes_read])?;
+        dest_file.write_all(&data)?;
 
         accumulated_bytes += bytes_read as u64;
         if accumulated_bytes >= update_threshold {

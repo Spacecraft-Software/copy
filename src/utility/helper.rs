@@ -8,12 +8,9 @@ use crate::error::{CopyError, CopyResult};
 use crate::report::{Action, Record, Reporter, Severity};
 use crate::utility::backup::{create_backup, generate_backup_path};
 use crate::utility::preprocess::{FifoTask, HardlinkTask};
-use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
-use std::fs::File;
 use std::io;
-use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Refusal of a backup that would replace the file to copy.
 pub const BACKUP_IS_SOURCE: &str = "backing up the destination might destroy source; not copied";
@@ -97,45 +94,6 @@ pub fn same_dir_entry(a: &Path, b: &Path) -> bool {
         Some((parent, name))
     }
     matches!((key(a), key(b)), (Some(ka), Some(kb)) if ka == kb)
-}
-
-/// How often a wait for a pipe checks for Ctrl-C, in milliseconds.
-const ABORT_CHECK_MS: u16 = 100;
-
-/// Open a file to copy from. Tells also whether it is a pipe or a device, which
-/// has no size and no positions, and whose data may never come. Such a file is
-/// opened once it has data, so that the destination is left alone until then.
-///
-/// `size` is what the plan knows; only a file without a size can be a stream.
-pub fn open_source(path: &Path, size: u64, abort: &AtomicBool) -> CopyResult<(File, bool)> {
-    use std::os::unix::fs::OpenOptionsExt;
-
-    let mut options = File::options();
-    options.read(true);
-    if size == 0 {
-        // Opening a pipe would otherwise wait for a writer, deaf to signals.
-        options.custom_flags(libc::O_NONBLOCK);
-    }
-    let file = options.open(path)?;
-    let is_stream = size == 0 && !file.metadata()?.is_file();
-    if is_stream && !wait_for_data(&file, abort)? {
-        return Err(CopyError::interrupted());
-    }
-    Ok((file, is_stream))
-}
-
-/// Wait until `stream` has data or has ended. `false` means that the user asked
-/// to stop first.
-pub fn wait_for_data(stream: &File, abort: &AtomicBool) -> io::Result<bool> {
-    while !abort.load(Ordering::Relaxed) {
-        let mut waiting = [PollFd::new(stream.as_fd(), PollFlags::POLLIN)];
-        match poll(&mut waiting, PollTimeout::from(ABORT_CHECK_MS)) {
-            Ok(0) | Err(nix::errno::Errno::EINTR) => {}
-            Ok(_) => return Ok(true),
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Ok(false)
 }
 
 /// Create (or truncate) the destination like File::create, but with the

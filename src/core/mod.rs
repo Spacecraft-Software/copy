@@ -3,3 +3,4 @@ pub mod copy;
 pub mod fast_copy;
 pub mod inventory;
 pub mod move_op;
+pub mod sparse;

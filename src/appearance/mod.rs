@@ -126,7 +126,9 @@ impl Appearance {
             path.map(|path| read_declaration(&path, &mut warnings))
                 .unwrap_or_default()
         };
-        let user = declaration(user_directory().map(|dir| dir.join("steelbore/theme.toml")));
+        let user = declaration(
+            crate::config::loader::user_directory().map(|dir| dir.join("steelbore/theme.toml")),
+        );
         let system = declaration(Some(PathBuf::from(SYSTEM_DECLARATION)));
         let is_set = |name| env::var_os(name).is_some_and(|value| !value.is_empty());
         let inputs = Inputs {
@@ -346,17 +348,6 @@ fn nearest_indexed(color: [u8; 3]) -> u8 {
             .sum()
     };
     (16..=255).min_by_key(distance).unwrap_or(16)
-}
-
-/// The directory of the user's theme declaration.
-///
-/// All programs share that file, so its place is the same on every system.
-/// `dirs::config_dir` is another directory on macOS.
-fn user_directory() -> Option<PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| Some(dirs::home_dir()?.join(".config")))
 }
 
 #[cfg(test)]
