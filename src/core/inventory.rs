@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 /// Up to this many items are flushed one by one. Above it, one call flushes the
 /// whole file system, which also waits for the data of other programs.
+#[cfg(target_os = "linux")]
 const FLUSHED_SINGLY: usize = 32;
 
 #[derive(Debug)]
@@ -185,8 +186,24 @@ fn is_unchanged(before: &Metadata, now: &Metadata) -> bool {
     identity(before) == identity(now) && (now.is_dir() || state(before) == state(now))
 }
 
+/// Wait until the storage has the entry that was renamed from `staging` into
+/// `parent`. `staging` can be deleted already.
+pub fn flush_rename(parent: &Path, staging: &File) -> io::Result<()> {
+    match flush_one(parent) {
+        // Entries can be made in a directory that nobody may list.
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            #[cfg(target_os = "linux")]
+            let result = nix::unistd::syncfs(staging).map_err(io::Error::from);
+            #[cfg(not(target_os = "linux"))]
+            let result = staging.sync_all();
+            supported(result)
+        }
+        result => result,
+    }
+}
+
 /// Wait until the storage has this file, or the entries of this directory.
-pub fn flush_one(path: &Path) -> io::Result<()> {
+fn flush_one(path: &Path) -> io::Result<()> {
     supported(File::open(path)?.sync_all())
 }
 
@@ -266,6 +283,7 @@ mod tests {
         assert!(flush_one(&dir.path().join("none")).is_err());
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_large_tree_is_flushed_in_one_call() {
         let dir = tree();

@@ -13,7 +13,7 @@
 use crate::cli::args::BackupMode;
 use crate::cli::move_args::MoveOptions;
 use crate::core::copy::copy;
-use crate::core::inventory::{Inventory, flush_one};
+use crate::core::inventory::{Inventory, flush_rename};
 use crate::error::{CopyError, CopyResult};
 use crate::report::{Action, Record, Severity};
 use crate::utility::backup::{create_backup, generate_backup_path};
@@ -308,6 +308,7 @@ fn move_via_copy(
         .unwrap_or_else(|| Path::new("."));
     let staging = unique_staging_dir(dest_parent);
     std::fs::create_dir(&staging).map_err(|error| CopyError::path(dest_parent, error))?;
+    let staging_handle = std::fs::File::open(&staging);
 
     let placed = place_via_staging(&inventory, source, target, &staging, may_replace, options);
     // On success the staging directory is empty. On failure it holds only
@@ -326,7 +327,9 @@ fn move_via_copy(
     placed?;
 
     // The rename must be on the storage too before the source goes.
-    flush_one(dest_parent).map_err(|error| source_kept(source, target, &error))?;
+    staging_handle
+        .and_then(|staging| flush_rename(dest_parent, &staging))
+        .map_err(|error| source_kept(source, target, &error))?;
     let left = inventory
         .delete()
         .map_err(|error| source_kept(source, target, &error))?;

@@ -227,3 +227,22 @@ fn an_unreadable_mode_does_not_stop_the_check() {
     let mode = fs::metadata(path.join("b")).expect("metadata").mode();
     assert_eq!(mode & 0o777, 0o400);
 }
+
+#[test]
+fn a_move_works_into_a_folder_that_cannot_be_listed() {
+    // Verifies: CPY-SRS-071
+    let Some((here, there)) = apart() else { return };
+    fs::write(here.path().join("a"), "A").expect("write");
+    let parent = there.path().join("drop");
+    fs::create_dir(&parent).expect("mkdir");
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o333)).expect("chmod");
+    let target = parent.join("a");
+
+    let args = ["a", target.to_str().expect("UTF-8")];
+    let output = run_with("move", here.path(), None, &args);
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).expect("chmod");
+    assert!(output.status.success(), "{output:?}");
+    assert!(!here.path().join("a").exists());
+    assert_eq!(read(&target), "A");
+    assert_eq!(fs::read_dir(&parent).expect("read").count(), 1);
+}
