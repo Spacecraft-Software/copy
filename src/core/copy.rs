@@ -805,9 +805,7 @@ fn write_file(
         _ => None,
     };
 
-    // A read-only source (e.g. 0444) is created writable first so that
-    // xattrs and ACLs can still be applied, then narrowed in finish_file.
-    let create_mode = file_mode | 0o200;
+    let create_mode = file_mode | added_mode(options);
 
     #[cfg(target_os = "linux")]
     let (mut src_file, dest_file, is_stream) = {
@@ -927,8 +925,19 @@ fn verify(source: &Path, destination: &Path, options: &CopyOptions) -> CopyResul
     }
 }
 
-/// Verify, apply preserved attributes, then drop the owner-write bit added at
-/// creation when the source did not have it (mode & !umask, like GNU cp).
+/// A read-only source (e.g. 0444) is created writable first so that xattrs and
+/// ACLs can still be applied, and readable if it is read again: somebody else's
+/// file can be readable for us but not for its owner. `finish_file` narrows it.
+fn added_mode(options: &CopyOptions) -> u32 {
+    if options.verify.is_some() {
+        0o600
+    } else {
+        0o200
+    }
+}
+
+/// Verify, apply preserved attributes, then drop the owner bits added at
+/// creation when the source did not have them (mode & !umask, like GNU cp).
 fn finish_file(
     source: &Path,
     destination: &Path,
@@ -941,7 +950,7 @@ fn finish_file(
             .map_err(CopyError::from)?;
     }
     #[cfg(unix)]
-    if file_mode & 0o200 == 0 && !options.preserve.mode {
+    if file_mode & added_mode(options) != added_mode(options) && !options.preserve.mode {
         use std::os::unix::fs::PermissionsExt;
         let mode = file_mode & !process_umask();
         std::fs::set_permissions(destination, std::fs::Permissions::from_mode(mode))?;
@@ -1063,6 +1072,33 @@ mod tests {
             progress_bar: ProgressOptions::default(),
             abort: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    #[test]
+    fn a_file_that_its_owner_may_not_read_is_checked() {
+        // Verifies: CPY-SRS-073
+        use crate::utility::verify::Algorithm;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let (source, copy) = (dir.path().join("a"), dir.path().join("b"));
+        fs::write(&source, "A").unwrap();
+        let mut options = default_copy_options();
+        options.verify = Some(Verifier::new(Algorithm::Xxh3).unwrap());
+        // As for a file of somebody else that we can read as "others".
+        let file = SourceFile {
+            size: 1,
+            mode: 0o004,
+            maybe_sparse: false,
+        };
+        let progress = Progress {
+            multi: None,
+            overall_pb: None,
+            completed_files: &AtomicUsize::new(0),
+            total_files: 1,
+        };
+        write_file(&source, &copy, &file, &progress, &options).unwrap();
+        let mode = fs::metadata(&copy).unwrap().permissions().mode();
+        assert_eq!(mode & 0o700, 0, "{mode:o}");
     }
 
     #[test]

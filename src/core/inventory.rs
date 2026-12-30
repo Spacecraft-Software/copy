@@ -12,9 +12,15 @@
 use crate::error::{CopyError, CopyResult};
 use crate::utility::exclude::{ExcludeRules, should_exclude};
 use crate::utility::helper::supported;
+use nix::errno::Errno;
+use nix::fcntl::{AtFlags, OFlag, open, openat};
+use nix::sys::stat::{FileStat, Mode, fstat, fstatat, lstat};
+use nix::unistd::{UnlinkatFlags, unlinkat};
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs::{File, Metadata};
 use std::io;
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
@@ -100,10 +106,7 @@ impl<'a> Inventory<'a> {
             if !is_complete {
                 return Err(refuse("the copy is incomplete; source kept"));
             }
-            if !from
-                .symlink_metadata()
-                .is_ok_and(|now| is_unchanged(&item.metadata, &now))
-            {
+            if !lstat(&from).is_ok_and(|now| is_unchanged(&item.metadata, &now)) {
                 return Err(refuse("the source changed during the move; source kept"));
             }
         }
@@ -138,35 +141,136 @@ impl<'a> Inventory<'a> {
 
     /// Delete the items from the source. Returns what was left there because it
     /// changed or appeared after the list was made; excluded items are not named.
+    ///
+    /// Everything is reached through open directories, never through a path. If
+    /// somebody puts a link in the place of a directory, it is not followed.
     pub fn delete(&self) -> io::Result<Vec<PathBuf>> {
-        let mut changed = Vec::new();
-        let mut kept = HashSet::new();
-        for item in self.items.iter().rev() {
-            let path = below(self.source, &item.path);
-            let now = match path.symlink_metadata() {
-                Ok(now) => now,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(error),
-            };
-            if !is_unchanged(&item.metadata, &now) {
-                changed.push(path.clone());
-                kept.insert(path);
-            } else if !now.is_dir() {
-                std::fs::remove_file(&path)?;
-            } else if let Err(error) = std::fs::remove_dir(&path) {
-                if error.kind() != io::ErrorKind::DirectoryNotEmpty {
-                    return Err(error);
-                }
-                for entry in path.read_dir()? {
-                    let child = entry?.path();
-                    if !kept.contains(&child) && !self.is_excluded(&child) {
-                        changed.push(child);
-                    }
-                }
-                kept.insert(path);
+        let parent = self
+            .source
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let mut deletion = Deletion {
+            inventory: self,
+            outside: open(parent, DIRECTORY, Mode::empty())?,
+            open: Vec::new(),
+            changed: Vec::new(),
+            kept: HashSet::new(),
+        };
+        let mut skipped: Option<&Path> = None;
+        for item in &self.items {
+            if skipped.is_some_and(|skipped| item.path.starts_with(skipped)) {
+                continue;
+            }
+            // The content of a directory follows it directly in the list.
+            while let Some((directory, _)) = deletion.open.last()
+                && !item.path.starts_with(&directory.path)
+            {
+                deletion.close()?;
+            }
+            if !deletion.enter(item)? {
+                skipped = Some(&item.path);
             }
         }
-        Ok(changed)
+        while !deletion.open.is_empty() {
+            deletion.close()?;
+        }
+        Ok(deletion.changed)
+    }
+}
+
+#[cfg(target_os = "linux")]
+const DIRECTORY: OFlag = OFlag::O_PATH
+    .union(OFlag::O_DIRECTORY)
+    .union(OFlag::O_CLOEXEC);
+#[cfg(not(target_os = "linux"))]
+const DIRECTORY: OFlag = OFlag::O_DIRECTORY.union(OFlag::O_CLOEXEC);
+
+struct Deletion<'a> {
+    inventory: &'a Inventory<'a>,
+    /// The directory that the source is in.
+    outside: OwnedFd,
+    /// The directories from the source down to the current one.
+    open: Vec<(&'a Item, OwnedFd)>,
+    changed: Vec<PathBuf>,
+    /// What stays, so that it is not named twice.
+    kept: HashSet<PathBuf>,
+}
+
+impl<'a> Deletion<'a> {
+    /// Delete a file, or open a directory so that its content can go first.
+    /// Tells whether it was there and unchanged.
+    fn enter(&mut self, item: &'a Item) -> io::Result<bool> {
+        let parent = self.open.last().map_or(&self.outside, |(_, fd)| fd);
+        let name = self.name(item)?;
+        let now = match fstatat(parent, name, AtFlags::AT_SYMLINK_NOFOLLOW) {
+            Ok(now) => now,
+            Err(Errno::ENOENT) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        if !is_unchanged(&item.metadata, &now) {
+            self.keep(item);
+            return Ok(false);
+        }
+        if !item.metadata.is_dir() {
+            unlinkat(parent, name, UnlinkatFlags::NoRemoveDir)?;
+            return Ok(true);
+        }
+        match openat(parent, name, DIRECTORY | OFlag::O_NOFOLLOW, Mode::empty()) {
+            Ok(fd) if is_unchanged(&item.metadata, &fstat(&fd)?) => {
+                self.open.push((item, fd));
+                Ok(true)
+            }
+            Ok(_) | Err(Errno::ENOENT | Errno::ENOTDIR | Errno::ELOOP) => {
+                self.keep(item);
+                Ok(false)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Delete the innermost open directory, if nothing is left in it.
+    fn close(&mut self) -> io::Result<()> {
+        let Some((item, _)) = self.open.pop() else {
+            return Ok(());
+        };
+        let parent = self.open.last().map_or(&self.outside, |(_, fd)| fd);
+        let name = self.name(item)?;
+        if !fstatat(parent, name, AtFlags::AT_SYMLINK_NOFOLLOW)
+            .is_ok_and(|now| is_unchanged(&item.metadata, &now))
+        {
+            self.keep(item);
+            return Ok(());
+        }
+        match unlinkat(parent, name, UnlinkatFlags::RemoveDir) {
+            Ok(()) => Ok(()),
+            Err(Errno::ENOTEMPTY | Errno::EEXIST) => {
+                let path = below(self.inventory.source, &item.path);
+                for entry in path.read_dir()? {
+                    let child = entry?.path();
+                    if !self.kept.contains(&child) && !self.inventory.is_excluded(&child) {
+                        self.changed.push(child);
+                    }
+                }
+                self.kept.insert(path);
+                Ok(())
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn keep(&mut self, item: &Item) {
+        let path = below(self.inventory.source, &item.path);
+        self.changed.push(path.clone());
+        self.kept.insert(path);
+    }
+
+    /// The name of the item in its directory.
+    fn name(&self, item: &'a Item) -> io::Result<&'a OsStr> {
+        item.path
+            .file_name()
+            .or_else(|| self.inventory.source.file_name())
+            .ok_or_else(|| io::ErrorKind::InvalidInput.into())
     }
 }
 
@@ -180,10 +284,16 @@ fn below(base: &Path, path: &Path) -> PathBuf {
 }
 
 /// A directory changes whenever an entry is deleted, so only its identity counts.
-fn is_unchanged(before: &Metadata, now: &Metadata) -> bool {
-    let identity = |found: &Metadata| (found.dev(), found.ino(), found.file_type());
-    let state = |found: &Metadata| (found.len(), found.mtime(), found.mtime_nsec());
-    identity(before) == identity(now) && (now.is_dir() || state(before) == state(now))
+#[allow(clippy::unnecessary_cast)] // The types differ between systems.
+fn is_unchanged(before: &Metadata, now: &FileStat) -> bool {
+    let kind = |mode: u32| mode & libc::S_IFMT as u32;
+    let is_same_item = before.dev() == now.st_dev as u64
+        && before.ino() == now.st_ino as u64
+        && kind(before.mode()) == kind(now.st_mode as u32);
+    let is_same_state = before.len() == now.st_size as u64
+        && before.mtime() == now.st_mtime as i64
+        && before.mtime_nsec() == now.st_mtime_nsec as i64;
+    is_same_item && (before.is_dir() || is_same_state)
 }
 
 /// Wait until the storage has the entry that was renamed from `staging` into
@@ -248,6 +358,31 @@ mod tests {
         assert_eq!(fs::read_to_string(from.join("sub/a")).unwrap(), "longer");
         assert_eq!(fs::read_to_string(from.join("sub/new")).unwrap(), "new");
         assert!(!from.join("b").exists());
+    }
+
+    #[test]
+    fn a_link_in_place_of_a_directory_is_not_followed() {
+        // Verifies: CPY-SRS-072
+        let dir = tree();
+        let from = dir.path().join("from");
+        let saved = dir.path().join("saved");
+        let inventory = Inventory::take(&from, None).unwrap();
+        fs::rename(from.join("sub"), &saved).unwrap();
+        std::os::unix::fs::symlink(&saved, from.join("sub")).unwrap();
+
+        assert_eq!(inventory.delete().unwrap(), [from.join("sub")]);
+        assert_eq!(fs::read_to_string(saved.join("a")).unwrap(), "a");
+        assert!(!from.join("b").exists());
+
+        // The same for the source itself.
+        let dir = tree();
+        let from = dir.path().join("from");
+        let saved = dir.path().join("saved");
+        let inventory = Inventory::take(&from, None).unwrap();
+        fs::rename(&from, &saved).unwrap();
+        std::os::unix::fs::symlink(&saved, &from).unwrap();
+        assert_eq!(inventory.delete().unwrap(), [from]);
+        assert_eq!(fs::read_to_string(saved.join("sub/a")).unwrap(), "a");
     }
 
     #[test]

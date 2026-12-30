@@ -239,8 +239,10 @@ move --verify=sha256 disk.img /mnt/archive/    # with sha256sum
 All algorithms but `xxh3` need a program that is installed, such as `sha256sum`,
 `b2sum`, `b3sum`, `cksum`, `xxhsum` or `openssl`. If there is none, `copy` and
 `move` say which algorithms this system has, and change nothing. Named pipes and
-devices cannot be read twice, so they are refused. A `move` on one file system
-only renames, so there is nothing to compare.
+devices cannot be read twice, so they are refused as a source; inside a directory,
+a named pipe is made again, without data. A `move` on one file system only
+renames, so there is nothing to compare, except for a directory with `--exclude`,
+which is copied.
 
 ## Scripts and agents
 

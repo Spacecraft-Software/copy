@@ -221,10 +221,12 @@ system has.
 On Linux the copy is dropped from memory before it is read, so that it comes from
 the storage.  Not every file system does that, and a disk has a memory of its own.
 
-A named pipe or a device cannot be read twice and is refused.  With
+A named pipe or a device cannot be read twice and is refused.  Inside a directory,
+a named pipe is made again and has no data to check.  With
 @option{--link}, @option{--symbolic-link} or @option{--attributes-only} there is
 no copy to check, so they cannot be combined.  A move on one file system only
-renames, and checks nothing.
+renames, and checks nothing, except for a directory with @option{--exclude}, which
+is copied.
 
 @node Overwriting
 @chapter Overwriting
