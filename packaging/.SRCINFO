@@ -12,6 +12,6 @@ pkgbase = copy
 	depends = libgcc
 	provides = move
 	source = https://github.com/Spacecraft-Software/copy/releases/download/copy-v0.3.1/copy-0.3.1.tar.gz
-	sha256sums = 618b182de72c61bf25be219fbddc1ae5f3e279390fab94ca5dd856370a89c2ed
+	sha256sums = 1da15b38a95fd61de419dd3d8e8e68844dea6216261e3bbaf33cede037c2c4d5
 
 pkgname = copy
