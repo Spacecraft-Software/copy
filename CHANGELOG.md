@@ -51,6 +51,11 @@ The `copy` fork, merged with upstream `cpx` 0.2.1.
   `-r -l` also link named pipes, sockets and devices, and `--attributes-only` no
   longer gives a directory the mode of a file.
 - The oldest Rust version that builds the programs is 1.88, not 1.85.
+- `copy -r` left out a directory that it could not read, and reported success. It
+  copies the rest now and fails, also with `--dry-run`.
+- With `-L`, a broken link or a link that leads back to its own directory no
+  longer stops the whole copy. The rest is copied, and the copy fails.
+- `ignore` lists directories now, in place of `jwalk`, which is unmaintained.
 - The repository moved to <https://github.com/Spacecraft-Software/copy>. The old
   address leads there.
 - `spacecraft` is the default branch now. The install commands took the code of

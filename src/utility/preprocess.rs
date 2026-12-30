@@ -6,11 +6,12 @@ use super::helper::with_parents;
 use crate::cli::args::{CopyOptions, FollowSymlink, SymlinkMode};
 use crate::error::{CopyError, CopyResult};
 use crate::report::Severity;
-use jwalk::WalkDirGeneric;
+use ignore::{DirEntry, WalkBuilder, WalkState};
 use std::collections::{HashMap, HashSet};
 use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
 use xxhash_rust::xxh3::Xxh3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +76,9 @@ pub struct CopyPlan {
     /// Sockets and device nodes left out of a recursive copy; any entry here
     /// makes the whole copy fail once everything else is copied.
     pub special_files: Vec<PathBuf>,
+    /// What could not be looked at while the tree was listed. The rest is
+    /// copied, and then the copy fails.
+    pub unlisted: Vec<CopyError>,
     pub total_size: u64,
     pub total_files: usize,
     pub total_symlinks: usize,
@@ -102,6 +106,7 @@ impl CopyPlan {
             preserved_links: Vec::new(),
             fifos: Vec::new(),
             special_files: Vec::new(),
+            unlisted: Vec::new(),
             total_size: 0,
             total_files: 0,
             total_symlinks: 0,
@@ -276,6 +281,7 @@ impl CopyPlan {
     pub fn merge(&mut self, other: CopyPlan) {
         self.files.extend(other.files);
         self.special_files.extend(other.special_files);
+        self.unlisted.extend(other.unlisted);
         self.directories.extend(other.directories);
         self.symlinks.extend(other.symlinks);
         self.hardlinks.extend(other.hardlinks);
@@ -627,49 +633,24 @@ pub fn preprocess_directory(
         _ => source.to_path_buf(),
     };
 
-    // Stat entries and apply exclude rules inside the walker's per-directory
-    // callback: it runs on the walker's thread pool, and excluded directories
-    // are pruned before they are descended into.
     let exclude_rules = options.exclude_rules.clone();
     let exclude_source = source.to_path_buf();
     let exclude_walk_root = walk_root.clone();
-    let walker = WalkDirGeneric::<((), Option<Metadata>)>::new(&walk_root)
-        .skip_hidden(false)
-        .parallelism(jwalk::Parallelism::RayonNewPool(num_threads))
-        .follow_links(follow_symlink)
-        .process_read_dir(move |_depth, _path, _state, children| {
-            if let Some(rules) = &exclude_rules {
-                children.retain(|child| match child {
-                    Ok(child) => {
-                        let path = child.path();
-                        let full_source_path = match path.strip_prefix(&exclude_walk_root) {
-                            Ok(relative) if exclude_walk_root != exclude_source => {
-                                exclude_source.join(relative)
-                            }
-                            _ => path,
-                        };
-                        !should_exclude(&full_source_path, &exclude_source, rules)
-                    }
-                    Err(_) => true,
-                });
-            }
-            for child in children.iter_mut().flatten() {
-                child.client_state = child.metadata().ok();
-            }
-        });
+    let is_excluded = move |path: &Path| {
+        exclude_rules.as_ref().is_some_and(|rules| {
+            let given = match path.strip_prefix(&exclude_walk_root) {
+                Ok(relative) if exclude_walk_root != exclude_source => {
+                    &exclude_source.join(relative)
+                }
+                _ => path,
+            };
+            should_exclude(given, &exclude_source, rules)
+        })
+    };
 
-    for entry in walker {
-        let entry = entry.map_err(|e| CopyError::CopyFailed {
-            source: source.to_path_buf(),
-            destination: destination.to_path_buf(),
-            kind: walk_error_kind(&e),
-            reason: format!("failed to read directory entry: {}", e),
-        })?;
-        let src_path = entry.path();
-        if src_path == walk_root {
-            continue;
-        }
-
+    let (entries, unlisted) = list_tree(&walk_root, follow_symlink, num_threads, is_excluded);
+    plan.unlisted = unlisted;
+    for (src_path, metadata) in entries {
         let relative = src_path
             .strip_prefix(&walk_root)
             .map_err(|_| CopyError::CopyFailed {
@@ -678,20 +659,10 @@ pub fn preprocess_directory(
                 kind: io::ErrorKind::Other,
                 reason: "failed to calculate the relative path".to_string(),
             })?;
-
         let dest_path = root_destination.join(relative);
-        let metadata = match entry.client_state {
-            Some(ref metadata) => metadata.clone(),
-            None => entry.metadata().map_err(|e| CopyError::CopyFailed {
-                source: src_path.to_path_buf(),
-                destination: destination.to_path_buf(),
-                kind: walk_error_kind(&e),
-                reason: format!("failed to get metadata: {}", e),
-            })?,
-        };
 
         if metadata.is_dir() {
-            plan.add_directory(Some(src_path.to_path_buf()), dest_path);
+            plan.add_directory(Some(src_path), dest_path);
         } else {
             process_entry(
                 &mut plan, &src_path, &walk_root, dest_path, &metadata, options,
@@ -701,6 +672,88 @@ pub fn preprocess_directory(
 
     plan.sort_files_descending();
     Ok(plan)
+}
+
+/// Everything below `root`, sorted so that a directory comes before its content,
+/// and what could not be looked at. `is_excluded` runs on the listing threads,
+/// and an excluded directory is not opened.
+fn list_tree(
+    root: &Path,
+    follow_links: bool,
+    threads: usize,
+    is_excluded: impl Fn(&Path) -> bool + Send + Sync + 'static,
+) -> (Vec<(PathBuf, Metadata)>, Vec<CopyError>) {
+    // `ignore` takes a path of only `-` for standard input.
+    let is_dash = root == Path::new("-");
+    let plain = move |path: &Path| match path.strip_prefix(".") {
+        Ok(path) if is_dash => path.to_path_buf(),
+        _ => path.to_path_buf(),
+    };
+    let is_excluded = Arc::new(move |path: &Path| is_excluded(&plain(path)));
+
+    let mut builder = WalkBuilder::new(if is_dash { Path::new("./-") } else { root });
+    let is_excluded_entry = Arc::clone(&is_excluded);
+    builder
+        // Hidden files and those named in a `.gitignore` are copied too.
+        .standard_filters(false)
+        .follow_links(follow_links)
+        .threads(threads)
+        .filter_entry(move |entry| entry.depth() == 0 || !is_excluded_entry(entry.path()));
+
+    let (sender, receiver) = mpsc::channel();
+    builder.build_parallel().run(|| {
+        let sender = sender.clone();
+        Box::new(move |entry| {
+            let found = entry.and_then(|entry: DirEntry| {
+                let is_root = entry.depth() == 0;
+                let metadata = entry.metadata()?;
+                Ok((!is_root).then(|| (entry.into_path(), metadata)))
+            });
+            match sender.send(found) {
+                Ok(()) => WalkState::Continue,
+                Err(_) => WalkState::Quit,
+            }
+        })
+    });
+    drop(sender);
+
+    let mut entries = Vec::new();
+    let mut unlisted = Vec::new();
+    for found in receiver {
+        match found {
+            Ok(Some((path, metadata))) => entries.push((plain(&path), metadata)),
+            Ok(None) => {}
+            Err(error) => {
+                let (path, error) = listing_error(error, root);
+                // With `-L` a broken link is met before the exclude rules are.
+                if path == root || !is_excluded(&path) {
+                    unlisted.push((plain(&path), error));
+                }
+            }
+        }
+    }
+    // The threads deliver in any order.
+    entries.sort_unstable_by(|(a, _), (b, _)| a.as_os_str().cmp(b.as_os_str()));
+    unlisted.sort_unstable_by(|(a, _), (b, _)| a.as_os_str().cmp(b.as_os_str()));
+    let unlisted = unlisted
+        .into_iter()
+        .map(|(path, error)| CopyError::path(&path, error))
+        .collect();
+    (entries, unlisted)
+}
+
+/// The path that `error` is about, or else `root`, and the cause.
+fn listing_error(error: ignore::Error, root: &Path) -> (PathBuf, io::Error) {
+    match error {
+        ignore::Error::WithPath { path, err } => (path, listing_error(*err, root).1),
+        ignore::Error::WithDepth { err, .. } => listing_error(*err, root),
+        ignore::Error::Loop { ancestor, child } => {
+            let reason = format!("leads back to `{}`, which contains it", ancestor.display());
+            (child, io::Error::other(reason))
+        }
+        ignore::Error::Io(error) => (root.to_path_buf(), error),
+        other => (root.to_path_buf(), io::Error::other(other.to_string())),
+    }
 }
 
 /// Several sources can only go into a directory.
@@ -716,12 +769,6 @@ pub fn require_directory(destination: &Path) -> CopyResult<()> {
         }
         Err(error) => Err(CopyError::path(destination, error)),
     }
-}
-
-fn walk_error_kind(error: &jwalk::Error) -> io::ErrorKind {
-    error
-        .io_error()
-        .map_or(io::ErrorKind::Other, io::Error::kind)
 }
 
 pub fn preprocess_multiple(

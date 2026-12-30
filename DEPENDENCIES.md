@@ -16,8 +16,8 @@ the records again before each release.
 
 ## Findings
 
-- **`jwalk` is unmaintained.** No fault in it is known, and it only lists files.
-  Replace it with `ignore` before a fault is found; compare the speed first.
+- `jwalk`, which is unmaintained, was replaced with `ignore` on 2026-12-30.
+  `ignore` lists a tree faster, but `copy` as a whole takes as long as before.
 - Several crates are behind their newest release. None of the versions in use has
   an open advisory.
 
@@ -42,6 +42,17 @@ the records again before each release.
 - **Weight:** 16
 - **Alternatives:** `std::fs::File::set_times` cannot reach a symbolic link; `nix` can (`utimensat`)
 - **Exit plan:** Call `utimensat` through `nix`, about 20 lines
+
+## `ignore`
+
+- **Purpose:** Lists the tree that is copied, on several threads. Its rules for ignored files are off
+- **Provenance:** BurntSushi/ripgrep, one maintainer; Unlicense or MIT
+- **Maintenance:** 0.4.35 in use, the newest, of 2026-11-22; ten releases in a year
+- **Security history:** None
+- **Unsafe code:** None in the crate itself
+- **Weight:** 12
+- **Alternatives:** `walkdir` (one thread, a third of the speed), `dua-core` (does not follow links, for `-L`), about 40 lines of our own on `rayon`
+- **Exit plan:** Write those lines: they were as fast in a trial. Only `list_tree` in `utility/preprocess.rs` uses it
 
 ## `indicatif`
 
@@ -86,17 +97,6 @@ the records again before each release.
 - **Weight:** 3
 - **Alternatives:** `rustix`, which is just as good; `libc` would put the unsafe code here
 - **Exit plan:** Move to `rustix`; two calls
-
-## `jwalk`
-
-- **Purpose:** Lists the tree that is copied, on several threads
-- **Provenance:** Byron/jwalk, one maintainer; MIT
-- **Maintenance:** 0.8.1 in use. Newest: **unmaintained**: 0.9.0 on 2026-08-05 was the last release, the repository is archived, and its README names `dua-core` as the replacement
-- **Security history:** None
-- **Unsafe code:** None in the crate itself
-- **Weight:** 9
-- **Alternatives:** `walkdir` (one thread), `ignore` (several threads, by the author of ripgrep), `dua-core`
-- **Exit plan:** Replace it, see *Findings*. Only `utility/preprocess.rs` uses it
 
 ## `num_cpus`
 

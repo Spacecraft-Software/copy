@@ -6,7 +6,7 @@
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use tempfile::TempDir;
 
@@ -157,6 +157,113 @@ fn a_recursive_copy_that_leaves_out_a_socket_fails() {
 
     assert!(!run("copy", path, &["-r", "tree", "out"]));
     assert_eq!(read(path, "out/tree/f"), "F", "the rest is still copied");
+}
+
+/// The files in a directory that cannot be read were left out, and the exit
+/// code was 0. The superuser can read everything, so there it proves nothing.
+#[test]
+fn a_recursive_copy_that_cannot_read_a_directory_fails() {
+    // Verifies: CPY-SRS-039, CPY-SRS-040
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path();
+    fs::create_dir_all(path.join("tree/locked")).expect("mkdir");
+    fs::write(path.join("tree/locked/g"), "G").expect("write");
+    fs::write(path.join("tree/f"), "F").expect("write");
+    let locked = path.join("tree/locked");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("chmod");
+    if fs::read_dir(&locked).is_ok() {
+        return;
+    }
+
+    let is_copied = run("copy", path, &["-r", "tree", "out"]);
+    let is_promised = run("copy", path, &["-r", "--dry-run", "tree", "new"]);
+    let is_excluded = run("copy", path, &["-r", "-e", "locked", "tree", "less"]);
+    // Or else the directory cannot be removed.
+    for name in ["tree/locked", "out/tree/locked"] {
+        let _ = fs::set_permissions(path.join(name), fs::Permissions::from_mode(0o755));
+    }
+    assert!(!is_copied);
+    assert!(!is_promised);
+    assert!(is_excluded, "an excluded directory is not opened");
+    assert_eq!(read(path, "out/tree/f"), "F", "the rest is still copied");
+}
+
+#[test]
+fn a_link_that_cannot_be_followed_does_not_stop_the_others() {
+    // Verifies: CPY-SRS-011, CPY-SRS-039, CPY-SRS-040
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path();
+    fs::create_dir_all(path.join("tree/sub")).expect("mkdir");
+    fs::write(path.join("tree/sub/f"), "F").expect("write");
+    symlink("..", path.join("tree/sub/loop")).expect("symlink");
+    symlink("missing", path.join("tree/broken")).expect("symlink");
+    symlink("sub/f", path.join("tree/link")).expect("symlink");
+
+    assert!(!run("copy", path, &["-r", "-L", "tree", "out"]));
+    assert_eq!(read(path, "out/tree/sub/f"), "F");
+    assert_eq!(read(path, "out/tree/link"), "F");
+    assert!(!is_link(path, "out/tree/link"));
+
+    let without = ["-r", "-L", "-e", "loop", "-e", "broken", "tree", "less"];
+    assert!(run("copy", path, &without));
+}
+
+/// The error of the only file hid the one of the link.
+#[test]
+fn every_item_that_failed_is_named() {
+    // Verifies: CPY-SRS-040
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path();
+    fs::create_dir(path.join("tree")).expect("mkdir");
+    fs::write(path.join("tree/f"), "F").expect("write");
+    symlink("missing", path.join("tree/broken")).expect("symlink");
+    fs::create_dir_all(path.join("out/tree/f")).expect("mkdir");
+
+    let output = cargo_bin_cmd!("copy")
+        .args(["-r", "-L", "--yes", "tree", "out"])
+        .env("HOME", path)
+        .env("XDG_CONFIG_HOME", path)
+        .current_dir(path)
+        .output()
+        .expect("copy runs");
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(message.contains("tree/broken"), "{message}");
+    assert!(message.contains("tree/f"), "{message}");
+}
+
+/// The library that lists a tree leaves these out unless told otherwise.
+#[test]
+fn hidden_and_ignored_files_are_copied() {
+    // Verifies: CPY-SRS-005
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path();
+    fs::create_dir_all(path.join("tree/.git/info")).expect("mkdir");
+    fs::write(path.join("tree/.git/info/exclude"), "*").expect("write");
+    for name in [".gitignore", ".ignore", ".rgignore", ".hidden", "f"] {
+        fs::write(path.join("tree").join(name), "*").expect("write");
+    }
+
+    assert!(run("copy", path, &["-r", "tree", "out"]));
+    for name in [".gitignore", ".ignore", ".rgignore", ".hidden", "f"] {
+        assert_eq!(read(path, &format!("out/tree/{name}")), "*");
+    }
+    assert_eq!(read(path, "out/tree/.git/info/exclude"), "*");
+}
+
+/// To the library that lists a tree, `-` means standard input.
+#[test]
+fn a_directory_can_be_named_like_standard_input() {
+    // Verifies: CPY-SRS-005, CPY-SRS-006
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path();
+    fs::create_dir_all(path.join("-/sub")).expect("mkdir");
+    fs::write(path.join("-/sub/f"), "F").expect("write");
+    fs::write(path.join("-/no"), "N").expect("write");
+
+    assert!(run("copy", path, &["-r", "-e", "no", "-", "out"]));
+    assert_eq!(read(path, "out/-/sub/f"), "F");
+    assert!(!path.join("out/-/no").exists());
 }
 
 /// `d` leads through `s` to a directory, so moving `s` breaks it. The files
