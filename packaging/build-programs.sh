@@ -19,6 +19,7 @@ archive=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 target=$2
 name=$3
 runner=${4:-}
+manual=${MANUAL:+$(realpath "$MANUAL")}
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -37,7 +38,6 @@ export RUSTFLAGS
 # Without the symbol tables, which take a fifth of the file.
 export CARGO_PROFILE_RELEASE_STRIP=symbols
 CARGO_TARGET_DIR=$work/target cargo build --locked --release --target "$target" >&2
-manual=${MANUAL:-}
 [ -n "$manual" ] || { make info >&2; manual=target/doc-manual/copy.info; }
 
 mkdir "$work/$name"
