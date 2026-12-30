@@ -53,6 +53,20 @@ fn the_data_of_a_pipe_is_copied() {
 }
 
 #[test]
+fn the_destination_is_left_alone_until_the_pipe_has_data() {
+    // Verifies: CPY-SRS-014
+    let dir = fixture();
+    let mut child = copy_pipe(dir.path());
+    std::thread::sleep(Duration::from_millis(500));
+    let read = || fs::read_to_string(dir.path().join("out")).expect("read");
+    assert_eq!(read(), "old", "nobody has opened the pipe for writing yet");
+
+    fs::write(dir.path().join("pipe"), "late").expect("write");
+    assert!(child.wait().expect("wait").success());
+    assert_eq!(read(), "late");
+}
+
+#[test]
 fn a_copy_that_waits_for_a_pipe_can_be_stopped() {
     // Verifies: CPY-SRS-041
     let dir = fixture();

@@ -40,7 +40,14 @@ fn extended_attributes_are_kept() {
     let dir = TempDir::new().expect("temp dir");
     let path = dir.path();
     fs::write(path.join("a"), "data").expect("write");
-    xattr::set(path.join("a"), "user.origin", b"here").expect("the file system has attributes");
+    match xattr::set(path.join("a"), "user.origin", b"here") {
+        // The sandbox of a Nix build does not allow them.
+        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
+            eprintln!("not checked: there are no extended attributes here");
+            return;
+        }
+        result => result.expect("set"),
+    }
 
     copy(path, &["-p=xattr", "a", "b"]);
     let kept = xattr::get(path.join("b"), "user.origin").expect("get");
