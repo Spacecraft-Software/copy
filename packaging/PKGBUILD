@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 pkgname=copy
-pkgver=0.3.0
+pkgver=0.3.1
 pkgrel=1
 pkgdesc="Modern, fast file copy and move tools"
 arch=('x86_64' 'aarch64')
@@ -13,7 +13,7 @@ depends=('glibc' 'libgcc')
 makedepends=('cargo' 'texinfo')
 provides=('move')
 source=("$url/releases/download/copy-v$pkgver/$pkgname-$pkgver.tar.gz")
-sha256sums=('49912e04b740a97a40e9e5d6e1a6b2371cb5dfb8703f0064a16edc237920d1c1')
+sha256sums=('d2b1b6744d49270fa1fc7e0a58efd1cd4eef549cbb52bebb21ef341ab07781df')
 
 prepare() {
     cd "$pkgname-$pkgver"

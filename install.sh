@@ -41,6 +41,13 @@ detect_platform() {
                 *) error "Unsupported architecture: $arch" ;;
             esac
             ;;
+        Darwin)
+            case "$arch" in
+                x86_64) echo "macos-x86_64" ;;
+                arm64) echo "macos-aarch64" ;;
+                *) error "Unsupported architecture: $arch" ;;
+            esac
+            ;;
         *)
             error "No programs for $os. With Rust: cargo install --locked --git https://github.com/$REPO copy"
             ;;
@@ -52,6 +59,15 @@ get_latest_tag() {
     local api_url="https://api.github.com/repos/$REPO/releases/latest"
     fetch "$api_url" "$tmp_dir/latest.json"
     sed -nE 's/.*"tag_name": *"([^"]+)".*/\1/p' "$tmp_dir/latest.json" | head -n 1
+}
+
+# Check the files listed on standard input; macOS may have shasum only
+check_sums() {
+    if command -v sha256sum &> /dev/null; then
+        sha256sum -c -
+    else
+        shasum -a 256 -c -
+    fi
 }
 
 # Download $1 to the file $2
@@ -86,7 +102,7 @@ install_binaries() {
     info "Downloading $url/$name.tar.gz"
     fetch "$url/SHA256SUMS" "$tmp_dir/SHA256SUMS"
     fetch "$url/$name.tar.gz" "$tmp_dir/$name.tar.gz"
-    (cd "$tmp_dir" && grep "  $name.tar.gz\$" SHA256SUMS | sha256sum -c - > /dev/null) ||
+    (cd "$tmp_dir" && grep "  $name.tar.gz\$" SHA256SUMS | check_sums > /dev/null) ||
         error "The checksum of $name.tar.gz is wrong. Nothing was installed."
     tar xzf "$tmp_dir/$name.tar.gz" -C "$tmp_dir"
     mkdir -p "$INSTALL_DIR"

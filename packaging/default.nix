@@ -15,7 +15,7 @@
 }:
 
 let
-  version = "0.3.0";
+  version = "0.3.1";
 in
 rustPlatform.buildRustPackage {
   pname = "copy";
@@ -27,7 +27,7 @@ rustPlatform.buildRustPackage {
     else
       fetchurl {
         url = "https://github.com/Spacecraft-Software/copy/releases/download/copy-v${version}/copy-${version}.tar.gz";
-        sha256 = "49912e04b740a97a40e9e5d6e1a6b2371cb5dfb8703f0064a16edc237920d1c1";
+        sha256 = "d2b1b6744d49270fa1fc7e0a58efd1cd4eef549cbb52bebb21ef341ab07781df";
       };
 
   cargoLock.lockFile = ../Cargo.lock;

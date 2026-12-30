@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 - 2026-12-30
 
+- Releases have programs for macOS, and `install.sh` installs them.
 - Ctrl-C while a file with holes is copied removes the incomplete copy, and such a file
   is copied whole if its size changes meanwhile.
 - On macOS, copying from a pipe ends when the pipe does, files keep their holes, and
