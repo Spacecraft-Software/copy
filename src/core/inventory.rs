@@ -297,16 +297,14 @@ fn is_unchanged(before: &Metadata, now: &FileStat) -> bool {
 }
 
 /// Wait until the storage has the entry that was renamed from `staging` into
-/// `parent`. `staging` can be deleted already.
+/// `parent`. `staging` can be deleted already. Only Linux can do that for a
+/// directory that may not be listed; elsewhere it is an error.
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
 pub fn flush_rename(parent: &Path, staging: &File) -> io::Result<()> {
     match flush_one(parent) {
-        // Entries can be made in a directory that nobody may list.
+        #[cfg(target_os = "linux")]
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-            #[cfg(target_os = "linux")]
-            let result = nix::unistd::syncfs(staging).map_err(io::Error::from);
-            #[cfg(not(target_os = "linux"))]
-            let result = staging.sync_all();
-            supported(result)
+            supported(nix::unistd::syncfs(staging).map_err(io::Error::from))
         }
         result => result,
     }

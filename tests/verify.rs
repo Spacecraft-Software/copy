@@ -228,6 +228,7 @@ fn an_unreadable_mode_does_not_stop_the_check() {
     assert_eq!(mode & 0o777, 0o400);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_move_works_into_a_folder_that_cannot_be_listed() {
     // Verifies: CPY-SRS-071
