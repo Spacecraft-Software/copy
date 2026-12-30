@@ -781,12 +781,12 @@ fn write_file(
                     if let Some(pb) = overall_pb {
                         pb.inc(file_size);
                     }
-                    update_progress(overall_pb, completed_files, total_files, options);
                     verify(source, destination, options)?;
                     if options.preserve != PreserveAttr::none() {
                         preserve::apply_preserve_attrs(source, destination, options.preserve)
                             .map_err(CopyError::from)?;
                     }
+                    update_progress(overall_pb, completed_files, total_files, options);
                     return Ok(());
                 }
                 Err(_e) if reflink_mode == ReflinkMode::Always => {
@@ -826,8 +826,8 @@ fn write_file(
         )? {
             FastCopy::Done => {
                 finish_file_bar(multi, file_pb);
-                update_progress(overall_pb, completed_files, total_files, options);
                 finish_file(source, destination, file_mode, options)?;
+                update_progress(overall_pb, completed_files, total_files, options);
                 return Ok(());
             }
             FastCopy::Fallback(src_file, dest_file, is_stream) => (src_file, dest_file, is_stream),
@@ -913,8 +913,9 @@ fn write_file(
     dest_file.flush()?;
     finish_file_bar(multi, file_pb);
 
+    finish_file(source, destination, file_mode, options)?;
     update_progress(overall_pb, completed_files, total_files, options);
-    finish_file(source, destination, file_mode, options)
+    Ok(())
 }
 
 /// `--verify`, before the attributes: they can take the right to read away, and

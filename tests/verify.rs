@@ -327,3 +327,16 @@ fn a_checked_copy_replaces_like_an_unchecked_one() {
         assert_eq!(names.len(), 6, "{names:?}");
     }
 }
+
+#[test]
+fn the_schema_names_both_spellings() {
+    let dir = TempDir::new().expect("temp dir");
+    for program in ["copy", "move"] {
+        let output = run_with(program, dir.path(), None, &["schema"]);
+        let schema = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(
+            schema.contains("--verify, --chksum[=ALGORITHM]"),
+            "{program}"
+        );
+    }
+}

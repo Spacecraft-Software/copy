@@ -222,7 +222,7 @@ impl Verifier {
     pub fn compare(&self, source: &Path, destination: &Path, abort: &AtomicBool) -> CopyResult<()> {
         let refuse = |kind, reason| CopyError::refused(source, destination, kind, reason);
         let failed = |error: io::Error| {
-            let reason = format!("copied, but could not be verified: {error}");
+            let reason = format!("the copy could not be verified: {error}");
             refuse(error.kind(), reason)
         };
         let copy = File::open(destination).map_err(failed)?;
