@@ -1,3 +1,4 @@
+use crate::appearance::Preferences;
 use crate::cli::args::{BackupMode, CopyOptions, ReflinkMode};
 use crate::cli::introspect::{LONG_VERSION, MoveCommands, help_footer};
 use crate::cli::output::OutputArgs;
@@ -162,6 +163,8 @@ pub struct MoveOptions {
     pub backup: Option<BackupMode>,
     /// Where results and messages go.
     pub reporter: Reporter,
+    /// What the configuration says about theme and accessible mode.
+    pub look: Preferences,
     pub parallel: usize,
     pub reflink: Option<ReflinkMode>,
     pub preserve: PreserveAttr,
@@ -258,6 +261,7 @@ impl MoveArgs {
             update: self.update,
             backup,
             reporter: Reporter::default(),
+            look: config.as_ref().map(Preferences::from).unwrap_or_default(),
             parallel,
             reflink: self.reflink,
             preserve,

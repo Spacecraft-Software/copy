@@ -78,6 +78,7 @@ impl Consent {
         policy: Overwrite,
         backup: Option<BackupMode>,
         abort: &AtomicBool,
+        reporter: &Reporter,
     ) -> CopyResult<Self> {
         occupied.sort_unstable();
         occupied.dedup();
@@ -90,7 +91,7 @@ impl Consent {
             Overwrite::Refuse => {}
             Overwrite::Ask => {
                 for path in occupied {
-                    if ask(&path, backup, abort)? {
+                    if ask(&path, backup, abort, reporter)? {
                         consent.approved.insert(path);
                     } else {
                         consent.declined.insert(path);
@@ -112,20 +113,30 @@ impl Consent {
 
 /// Ask on stderr whether `path` may be replaced. Anything but "y" or "yes",
 /// including a bare Enter and end of input, means no.
-fn ask(path: &Path, backup: Option<BackupMode>, abort: &AtomicBool) -> CopyResult<bool> {
+fn ask(
+    path: &Path,
+    backup: Option<BackupMode>,
+    abort: &AtomicBool,
+    reporter: &Reporter,
+) -> CopyResult<bool> {
     // An older simple backup is replaced along with the file, so say so.
     let old_backup = match backup {
         Some(mode) if mode != BackupMode::None => Some(generate_backup_path(path, mode)?)
             .filter(|backup| backup.symlink_metadata().is_ok()),
         _ => None,
     };
+    let choices = if reporter.is_accessible() {
+        "Type y for yes. Press Enter for no:"
+    } else {
+        "[y/N]"
+    };
     let question = match old_backup {
         Some(old) => format!(
-            "overwrite '{}' and its older backup '{}'? [y/N] ",
+            "overwrite '{}' and its older backup '{}'? {choices} ",
             printable(path),
             printable(&old)
         ),
-        None => format!("overwrite '{}'? [y/N] ", printable(path)),
+        None => format!("overwrite '{}'? {choices} ", printable(path)),
     };
     // One write: in pieces, the echo of early typing could land in the middle.
     io::stderr().write_all(question.as_bytes())?;
@@ -232,8 +243,13 @@ pub fn settle(plan: &mut CopyPlan, options: &CopyOptions) -> CopyResult<Settled>
         plan.kept_files += occupied.len();
         settled.consent.declined.extend(occupied);
     } else {
-        settled.consent =
-            Consent::obtain(occupied, options.overwrite, options.backup, &options.abort)?;
+        settled.consent = Consent::obtain(
+            occupied,
+            options.overwrite,
+            options.backup,
+            &options.abort,
+            &options.reporter,
+        )?;
         settled.declined = settled.consent.declined.iter().min().cloned();
     }
     plan.drop_destinations(&settled.consent.declined);

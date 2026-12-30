@@ -39,8 +39,9 @@ date.
 - Optional SELinux feature build: `cargo build --features selinux-support` after installing libselinux development headers that provide `selinux/selinux.h`
 - Daily-drive install: always build and install the latest binary locally so the user can run `copy` from any directory — `cargo install --path . --locked` puts it on `PATH` at `~/.cargo/bin/copy`. Re-run after changes so the daily driver stays current.
 
-`.cargo/config.toml` empties `AI_AGENT`, `AGENT` and `CI` for `cargo test` and
-`cargo run`, so both print text also when an agent runs them.
+`.cargo/config.toml` empties `AI_AGENT`, `AGENT` and `CI` and turns accessible
+mode off for `cargo test` and `cargo run`, so both print the usual text also when
+an agent runs them.
 
 GitHub Actions is off in this fork, so nothing runs these for you. Run them all
 before handing work back.
@@ -93,6 +94,7 @@ before handing work back.
 - Error types: `src/error.rs`
 - Error codes, exit codes and hints: `src/problem.rs`. A hint is a command that is safe to run and never suggests `--yes`; one that repeats the user's command adds `--dry-run`, except for `--resume` after an interruption
 - Output formats and messages: `src/report.rs`; the options for them: `src/cli/output.rs`
+- Themes and accessible mode: `src/appearance/`, tested in `tests/appearance.rs`. The canonical theme file is `assets/steelbore.toml`, a copy from the `steelbore-color-palette` skill. After replacing it, update `table.rs` until its test passes; never write a color anywhere else
 - `schema`, `describe` and the examples in `--help`: `src/cli/introspect.rs`. A new command needs an entry in `FACTS`; a new output field belongs in its schema there
 - Tests of output, exit codes and schemas: `tests/cli_standard.rs`
 - Integration tests: `tests/intergration.rs`

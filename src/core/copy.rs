@@ -3,7 +3,7 @@ use crate::cli::args::{BackupMode, CopyOptions, FollowSymlink};
 use crate::core::fast_copy::{FastCopy, fast_copy};
 
 use crate::error::{CopyError, CopyResult};
-use crate::report::{Action, Record, Reporter, Severity};
+use crate::report::{Action, Record, Reporter, Severity, printable};
 use crate::utility::backup::{create_backup, generate_backup_path};
 use crate::utility::helper::{
     SAME_FILE, create_directories, create_fifo, create_hardlink, create_symlink,
@@ -14,7 +14,7 @@ use crate::utility::preprocess::{
     CopyPlan, preprocess_directory, preprocess_file, preprocess_multiple,
 };
 use crate::utility::preserve::{self, PreserveAttr};
-use crate::utility::progress_bar::ProgressBarStyle;
+use crate::utility::progress_bar::{ProgressBarStyle, SpokenProgress};
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 use std::collections::HashSet;
 use std::io::{self, Read, Write};
@@ -298,17 +298,27 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
     }
 
     let (multi, overall_pb) = if plan.total_files >= 1 && !options.attributes_only {
-        let multi = if reporter.draws_progress() {
+        let multi = if reporter.draws_progress() && !reporter.is_accessible() {
             MultiProgress::new()
         } else {
             MultiProgress::with_draw_target(ProgressDrawTarget::hidden())
         };
         let pb = multi.add(ProgressBar::new(plan.total_size));
-        options.progress_bar.apply(&pb, plan.total_files);
+        options.progress_bar.apply(&pb, plan.total_files, reporter);
         (Some(multi), Some(Arc::new(pb)))
     } else {
         (None, None)
     };
+
+    let spoken = overall_pb
+        .as_deref()
+        .filter(|_| reporter.draws_progress() && reporter.is_accessible())
+        .map(|pb| {
+            let reporter = reporter.clone();
+            SpokenProgress::start(pb.clone(), SpokenProgress::INTERVAL, move |percent| {
+                reporter.progress_line(&format!("Copying: {percent}%"));
+            })
+        });
 
     let completed_files = Arc::new(AtomicUsize::new(0));
 
@@ -367,6 +377,9 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
         errors
     });
 
+    let is_spoken = spoken.is_some();
+    drop(spoken);
+
     let (interruptions, errors): (Vec<_>, Vec<_>) = per_thread_errors
         .into_iter()
         .flatten()
@@ -403,6 +416,9 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
             pb.finish_with_message(format!("Copied {} files successfully", plan.total_files));
         } else {
             pb.finish_with_message("Done".to_string());
+        }
+        if is_spoken {
+            reporter.progress_line("Copying: done");
         }
     }
 
@@ -733,7 +749,7 @@ fn preserve_directory_attrs(plan: &CopyPlan, options: &CopyOptions) -> CopyResul
 fn new_file_bar(source: &Path, file_size: u64) -> ProgressBar {
     let name = source
         .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
+        .map(|name| printable(Path::new(name)))
         .unwrap_or_default();
     let pb = ProgressBar::new(file_size);
     pb.set_style(
@@ -741,7 +757,7 @@ fn new_file_bar(source: &Path, file_size: u64) -> ProgressBar {
             .template(
                 "  {msg:<32} {bar:20} {binary_bytes}/{binary_total_bytes} {binary_bytes_per_sec}",
             )
-            .unwrap(),
+            .unwrap_or_else(|_| ProgressStyle::default_bar()),
     );
     pb.set_message(truncate_filename(&name, 32));
     pb
@@ -781,6 +797,7 @@ mod tests {
             recursive: false,
             resume: false,
             reporter: Reporter::default(),
+            look: crate::appearance::Preferences::default(),
             update: false,
             no_clobber: false,
             force: false,

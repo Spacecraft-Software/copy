@@ -198,6 +198,9 @@ Output:
   -q, --quiet              Print errors only
       --color <WHEN>       Use color [auto|always|never]
       --no-color           Same as --color never
+      --theme <NAME>       Color theme, such as steelbore or tokyonight-light
+      --accessible         Output for screen readers: plain lines, no animation
+      --no-accessible      Turn that off, whatever the environment says
 
 Other:
   -h, --help               Print help information
@@ -284,6 +287,18 @@ mode = "auto"
 ```
 
 **See [configuration.md](docs/configuration.md) for all options and use cases.**
+
+## Themes and accessibility
+
+Colors come from the Steelbore theme that your system or you have chosen, or
+from `--theme NAME`. Steelbore Modern is the default. `NO_COLOR` is respected.
+
+`--accessible` is for screen readers and speech synthesizers. Progress is a plain
+line such as `Copying: 40%`, at most once per second, and questions and `-v`
+lines use words instead of symbols. To keep it on, set `SPACECRAFT_A11Y=1` or
+`enabled = true` under `[accessibility]` in the config file.
+
+See [configuration.md](docs/configuration.md#theme) for the details.
 
 ## The `move` command
 

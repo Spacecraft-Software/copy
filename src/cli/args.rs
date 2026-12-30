@@ -1,3 +1,4 @@
+use crate::appearance::Preferences;
 use crate::cli::introspect::{LONG_VERSION, help_footer};
 use crate::cli::output::OutputArgs;
 use crate::config::config_command::ConfigCommand;
@@ -269,6 +270,8 @@ pub struct CopyOptions {
     pub resume: bool,
     /// Where results and messages go.
     pub reporter: Reporter,
+    /// What the configuration says about theme and accessible mode.
+    pub look: Preferences,
     pub update: bool,
     pub no_clobber: bool,
     pub force: bool,
@@ -296,6 +299,7 @@ impl CopyOptions {
             parallel: 4,
             resume: false,
             reporter: Reporter::default(),
+            look: Preferences::default(),
             update: false,
             no_clobber: false,
             force: false,
@@ -321,6 +325,7 @@ impl CopyOptions {
             parallel: config.copy.parallel,
             resume: config.copy.resume,
             reporter: Reporter::default(),
+            look: Preferences::from(config),
             update: false,
             no_clobber: false,
             force: config.copy.force,
@@ -349,6 +354,7 @@ impl From<&CLIArgs> for CopyOptions {
             parallel: cli.parallel,
             resume: cli.resume,
             reporter: Reporter::default(),
+            look: Preferences::default(),
             update: cli.update,
             no_clobber: cli.no_clobber,
             force: cli.force,

@@ -77,7 +77,13 @@ fn obtain_consent<P: AsRef<Path>>(
         .filter(|planned| planned.outcome == Outcome::Replaces)
         .map(|planned| planned.target)
         .collect();
-    Consent::obtain(occupied, options.overwrite, options.backup, &options.abort)
+    Consent::obtain(
+        occupied,
+        options.overwrite,
+        options.backup,
+        &options.abort,
+        &options.reporter,
+    )
 }
 
 fn plan_move(source: &Path, destination: &Path, options: &MoveOptions) -> CopyResult<Planned> {
@@ -575,6 +581,7 @@ mod tests {
 
     fn options() -> MoveOptions {
         MoveOptions {
+            look: crate::appearance::Preferences::default(),
             overwrite: Overwrite::Refuse,
             no_clobber: false,
             update: false,

@@ -6,6 +6,7 @@
 //! stdout carries the result: the `-v` or `--dry-run` lines, or one
 //! machine-readable document. stderr carries severity-tagged messages.
 
+use crate::appearance::{Appearance, Preferences, Role};
 use crate::cli::introspect::{HOMEPAGE, MAINTAINER};
 use crate::cli::invocation::Invocation;
 use crate::cli::output::Format;
@@ -16,7 +17,7 @@ use serde_json::{Map, Value, json};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 /// How serious a message is, lowest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,19 +38,12 @@ impl Severity {
         }
     }
 
-    /// The tag of a message for people. The colors are the terminal's own.
-    fn tag(self, color: bool) -> String {
-        let tag = format!("[{}]", self.name().to_uppercase());
-        let code = match self {
-            Self::Info => "34",
-            Self::Ok => "32",
-            Self::Warn => "1;33",
-            Self::Error => "1;31",
-        };
-        if color {
-            format!("\x1b[{code}m{tag}\x1b[0m")
-        } else {
-            tag
+    fn role(self) -> Role {
+        match self {
+            Self::Info => Role::Structure,
+            Self::Ok => Role::Success,
+            Self::Warn => Role::Warning,
+            Self::Error => Role::Error,
         }
     }
 }
@@ -147,6 +141,10 @@ pub struct Settings {
     pub fields: Option<Vec<String>>,
     pub color_stdout: bool,
     pub color_stderr: bool,
+    pub stdout_is_terminal: bool,
+    pub stderr_is_terminal: bool,
+    /// Theme and accessible mode as the command line asks for them.
+    pub look: Preferences,
 }
 
 #[derive(Debug)]
@@ -162,6 +160,8 @@ struct Shared {
 #[derive(Debug, Clone)]
 pub struct Reporter {
     shared: Arc<Shared>,
+    /// Settled once, when the configuration is known or a message needs it.
+    look: Arc<OnceLock<Appearance>>,
     keeps_records: bool,
 }
 
@@ -181,6 +181,9 @@ impl Default for Reporter {
             fields: None,
             color_stdout: false,
             color_stderr: false,
+            stdout_is_terminal: false,
+            stderr_is_terminal: false,
+            look: Preferences::default(),
         })
     }
 }
@@ -193,7 +196,74 @@ impl Reporter {
                 log: Mutex::default(),
                 stdout_failed: AtomicBool::new(false),
             }),
+            look: Arc::default(),
             keeps_records: true,
+        }
+    }
+
+    /// Use the same look as `other`, whichever of the two settles it first.
+    pub fn sharing_look(mut self, other: &Self) -> Self {
+        self.look = other.look.clone();
+        self
+    }
+
+    /// Settle theme and accessible mode now that the configuration is known,
+    /// and report them as `--verbose` asks. Where nothing shows them, as in a
+    /// pipe, there is nothing to report, and `-v` prints what `cp -v` does.
+    pub fn configure(&self, config: &Preferences) {
+        let settings = self.settings();
+        let has_look = settings.color_stdout
+            || settings.color_stderr
+            || settings.stdout_is_terminal
+            || settings.stderr_is_terminal
+            || settings.look != Preferences::default();
+        if self.is_machine() || !has_look {
+            return;
+        }
+        let look = self
+            .look
+            .get_or_init(|| Appearance::detect(&settings.look, config));
+        for warning in look.warnings() {
+            self.message(Severity::Warn, "THEME_IGNORED", warning, None);
+        }
+        self.message(Severity::Info, "APPEARANCE", look.description(), None);
+    }
+
+    fn look(&self) -> &Appearance {
+        self.look
+            .get_or_init(|| Appearance::detect(&self.settings().look, &Preferences::default()))
+    }
+
+    /// Whether stderr is read aloud, so that it needs plain lines.
+    pub fn is_accessible(&self) -> bool {
+        self.speaks(self.settings().stderr_is_terminal)
+    }
+
+    /// Output that a script reads keeps its format, unless accessible mode was
+    /// asked for on the command line.
+    fn speaks(&self, is_terminal: bool) -> bool {
+        if self.is_machine() {
+            return false;
+        }
+        let look = self.look();
+        look.is_accessible() && (is_terminal || look.is_accessible_by_flag())
+    }
+
+    /// `text` for stdout, in the color of `role` if stdout has colors.
+    pub fn painted(&self, role: Role, text: &str) -> String {
+        self.painted_if(self.settings().color_stdout, role, text)
+    }
+
+    /// `text` for stderr, in the color of `role` if stderr has colors.
+    pub fn painted_stderr(&self, role: Role, text: &str) -> String {
+        self.painted_if(self.settings().color_stderr, role, text)
+    }
+
+    fn painted_if(&self, has_color: bool, role: Role, text: &str) -> String {
+        if has_color {
+            self.look().paint(role, text)
+        } else {
+            text.to_string()
         }
     }
 
@@ -262,7 +332,8 @@ impl Reporter {
             bytes.push(0);
             self.write(&bytes, None);
         } else {
-            self.text(&format!("{}\n", printable(path)));
+            let path = self.painted(Role::Structure, &printable(path));
+            self.text(&format!("{path}\n"));
         }
     }
 
@@ -321,7 +392,11 @@ impl Reporter {
                 path.push(0);
                 self.write(&path, multi);
             } else if (settings.verbose || settings.dry_run)
-                && let Some(line) = text_line(record, settings.dry_run)
+                && let Some(line) = text_line(
+                    record,
+                    settings.dry_run,
+                    self.speaks(settings.stdout_is_terminal),
+                )
             {
                 self.write(line.as_bytes(), multi);
             }
@@ -411,7 +486,8 @@ impl Reporter {
         details: &[String],
         hint: Option<&str>,
     ) {
-        let tag = severity.tag(self.settings().color_stderr);
+        let tag = format!("[{}]", severity.name().to_uppercase());
+        let tag = self.painted_stderr(severity.role(), &tag);
         let mut text = format!("{tag} {}", escaped(message));
         for detail in details {
             text.push_str("\n  ");
@@ -422,6 +498,11 @@ impl Reporter {
             text.push_str(&escaped(hint));
         }
         print_error_line(&text);
+    }
+
+    /// Print one line of progress on stderr.
+    pub fn progress_line(&self, line: &str) {
+        print_error_line(line);
     }
 
     /// Print lines of plain text on stdout.
@@ -650,8 +731,10 @@ fn print_error_line(line: &str) {
         .write_all(format!("{line}\n").as_bytes());
 }
 
-/// The `-v` or `--dry-run` line of a record.
-fn text_line(record: &Record<'_>, dry_run: bool) -> Option<String> {
+/// The `-v` or `--dry-run` line of a record. A speech synthesizer reads an
+/// arrow as "greater than", so `is_spoken` spells it out.
+fn text_line(record: &Record<'_>, dry_run: bool, is_spoken: bool) -> Option<String> {
+    let arrow = if is_spoken { "to" } else { "->" };
     let source = record.source.map(printable);
     let destination = printable(record.destination);
     if dry_run {
@@ -671,15 +754,17 @@ fn text_line(record: &Record<'_>, dry_run: bool) -> Option<String> {
             ""
         };
         return Some(format!(
-            "would {what} '{}' -> '{destination}'{note}\n",
+            "would {what} '{}' {arrow} '{destination}'{note}\n",
             source?
         ));
     }
     let prefix = match record.action {
         Action::Rename | Action::CopyAndRemove => "renamed ",
+        Action::Symlink | Action::HardLink if is_spoken => "linked ",
+        _ if is_spoken => "copied ",
         _ => "",
     };
-    Some(format!("{prefix}'{}' -> '{destination}'\n", source?))
+    Some(format!("{prefix}'{}' {arrow} '{destination}'\n", source?))
 }
 
 fn summary(log: &Log, settings: &Settings) -> String {

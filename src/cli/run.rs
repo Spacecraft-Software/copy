@@ -4,11 +4,13 @@
 //! What `copy` and `move` do around their actual work: parsing, signals, and
 //! turning the outcome into output and an exit code.
 
+use crate::appearance::Preferences;
 use crate::cli::args::{CLIArgs, Commands};
 use crate::cli::introspect::{self, MoveCommands};
 use crate::cli::invocation::Invocation;
 use crate::cli::move_args::MoveArgs;
 use crate::cli::output::{Format, OutputArgs};
+use crate::config::loader::load_config;
 use crate::core::copy::{copy, multiple_copy};
 use crate::core::move_op::{move_multiple, move_path};
 use crate::error::CliResult;
@@ -62,6 +64,7 @@ impl Program for CLIArgs {
         let (sources, destination, mut options) = self.validate()?;
         options.abort = abort;
         options.reporter = reporter.clone();
+        reporter.configure(&options.look);
         match sources.as_slice() {
             [source] => copy(source, &destination, &options)?,
             _ => multiple_copy(sources, destination, &options)?,
@@ -95,6 +98,7 @@ impl Program for MoveArgs {
         let (sources, destination, mut options) = self.validate()?;
         options.abort = abort;
         options.reporter = reporter.clone();
+        reporter.configure(&options.look);
         match sources.as_slice() {
             [source] => move_path(source, &destination, &options)?,
             _ => move_multiple(sources, destination, &options)?,
@@ -152,7 +156,14 @@ fn run<P: Program>(invocation: &Invocation, early: &Reporter) -> Result<(), Prob
             .and_then(|matches| CommandLine::<P::Command>::from_arg_matches(&matches));
         let result = match parsed {
             Ok(line) => {
-                let reporter = line.output.reporter(invocation, false).map_err(from_cli)?;
+                let reporter = line
+                    .output
+                    .reporter(invocation, false)
+                    .map_err(from_cli)?
+                    .sharing_look(early);
+                // A broken configuration is for the command itself to report.
+                let config = load_config().unwrap_or_default();
+                reporter.configure(&Preferences::from(&config));
                 warn_about_explore(&line.output, &reporter);
                 P::run_command(line.command, &reporter)
             }
@@ -174,7 +185,8 @@ fn run<P: Program>(invocation: &Invocation, early: &Reporter) -> Result<(), Prob
     let reporter = program
         .output()
         .reporter(invocation, program.is_dry_run())
-        .map_err(from_cli)?;
+        .map_err(from_cli)?
+        .sharing_look(early);
     reporter
         .check_fields(&[&ACTION_FIELDS, P::TOTALS, &["actions"]].concat())
         .map_err(from_cli)?;
@@ -201,11 +213,11 @@ fn leading_command<P: Program>(invocation: &Invocation) -> Option<String> {
     let first = loop {
         let word = words.next()??;
         match word {
-            "--json" | "--no-color" => {}
-            "--format" | "--fields" | "--color" => {
+            "--json" | "--no-color" | "--accessible" | "--no-accessible" => {}
+            "--format" | "--fields" | "--color" | "--theme" => {
                 words.next();
             }
-            _ if ["--format=", "--fields=", "--color="]
+            _ if ["--format=", "--fields=", "--color=", "--theme="]
                 .iter()
                 .any(|option| word.starts_with(option)) => {}
             _ => break word,
