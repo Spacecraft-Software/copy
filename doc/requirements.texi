@@ -572,4 +572,22 @@ If the copy of a file fails, @code{copy} shall leave what is at the destinations
 @emph{Why:} They would be linked to a file that is old, incomplete or not there.
 @*CPY-NEED-002, mandatory, test, verified.
 
+@item CPY-SRS-078
+When @code{--verify} is given and a file is written to, @code{copy} shall keep the access rules and extended attributes that a copy without @code{--verify} keeps.
+
+@emph{Why:} A file that is replaced must not be open to more or fewer people than before.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-079
+If @code{copy --verify} cannot keep the owner, the group, the access rules or an extended attribute of a file, @code{copy} shall leave that file unchanged and exit with a code other than 0.
+
+@emph{Why:} Nobody expects a check to change who can use a file.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-080
+When @code{copy --verify} replaces a file that has other hard links, @code{copy} shall name the file in a warning if other links keep the old content.
+
+@emph{Why:} A copy without a check changes the content for all links.
+@*CPY-NEED-002, mandatory, test, verified.
+
 @end table

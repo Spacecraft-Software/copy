@@ -2,6 +2,8 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::utility::access::Lost;
+
 #[derive(Debug)]
 pub enum CliError {
     Io(io::Error),
@@ -43,6 +45,13 @@ pub enum CopyError {
         /// Decides the exit code.
         kind: io::ErrorKind,
         reason: String,
+    },
+    /// The checked copy would not have the owner, the access rules or the labels
+    /// of the file that it replaces.
+    AccessLost {
+        source: PathBuf,
+        destination: PathBuf,
+        lost: Lost,
     },
     /// A system call failed on one path.
     Path {
@@ -156,6 +165,11 @@ impl CopyError {
     pub fn paths(&self) -> Option<(&Path, &Path)> {
         match self {
             Self::CopyFailed {
+                source,
+                destination,
+                ..
+            }
+            | Self::AccessLost {
                 source,
                 destination,
                 ..
@@ -275,6 +289,19 @@ impl fmt::Display for CopyError {
                 reason,
                 ..
             } => pair(f, source, destination, reason),
+            CopyError::AccessLost {
+                source,
+                destination,
+                lost: Lost { what, error },
+            } => pair(
+                f,
+                source,
+                destination,
+                &format!(
+                    "not replaced, because the checked copy would lose the {what}: {error}; \
+                     `--remove-destination` replaces it anyway"
+                ),
+            ),
             CopyError::ReflinkFailed {
                 source,
                 destination,
@@ -411,6 +438,7 @@ impl CopyError {
             CopyError::InvalidSource(_) => io::ErrorKind::NotFound,
             CopyError::InvalidDestination(_) => io::ErrorKind::NotFound,
             CopyError::CopyFailed { kind, .. } => *kind,
+            CopyError::AccessLost { lost, .. } => lost.error.kind(),
             CopyError::Path { error, .. } => error.kind(),
             CopyError::NeedsRecursive(_) => io::ErrorKind::InvalidInput,
             // One exit code for all: the shared cause, if there is one. Never

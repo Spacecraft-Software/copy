@@ -64,6 +64,8 @@ The `copy` fork, merged with upstream `cpx` 0.2.1.
   checksums: XXH3, or with an installed program MD5, SHA-1, SHA-2, SHA-3, BLAKE2b,
   BLAKE3, SM3 or XXH64/128. When they differ, `move` keeps the source, and `copy`
   leaves an existing file as it was. `--chksum` is another name for it.
+  A replaced file keeps its owner, access rules and extended attributes. If that
+  is not possible, it is not replaced. A warning names files with other hard links.
 - `move` to another file system waits until the storage has the copy before it
   removes the source, so a power failure cannot lose both. This takes longer.
 - `move` to another file system removes only what it copied. A file that changes

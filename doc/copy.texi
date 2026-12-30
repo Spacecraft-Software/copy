@@ -183,14 +183,16 @@ program fails, removes the wrong copy, and keeps the source.
 @command{copy} makes and checks each copy in a temporary directory beside the
 destination, and renames it into place only when it is right.  Until then an
 existing file is unchanged, and no backup is made.  This needs room for both, and
-the permission to create files in that directory.  The new file replaces the old
-one: it goes through a symbolic link, and has the old owner and mode where a copy
-without a check would keep them, but other hard links to the old file keep the old
-content, and its access control list and extended attributes are not carried over.
-Only the superuser can give a file to somebody else: when you replace a file of
-another user, the new one is yours.  It keeps the old group if you are in it,
-except with @option{-p=ownership}, which is on by default and asks for the group of
-the source.
+the permission to create files in that directory.
+
+The new file replaces the old one, through a symbolic link too, and people keep
+the access that they had: owner, group, mode, access control list and extended
+attributes are those of the old file, and then @option{-p} applies as always.  If
+one of them cannot be kept, the old file stays and the program fails.  Only the
+superuser can give a file to somebody else, so this happens with files of other
+users.  @option{--remove-destination} replaces such a file without keeping anything.
+Other hard links to the old file keep the old content, and a warning names the file.
+On macOS, access control lists are not carried over.
 
 Without a name the algorithm is @code{xxh3}, which is built in and the fastest.
 It finds damage, but does not protect against somebody who changes files on
