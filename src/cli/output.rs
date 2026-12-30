@@ -3,6 +3,7 @@
 
 //! The output options that every command shares, and how they are settled.
 
+use crate::appearance::Preferences;
 use crate::cli::invocation::Invocation;
 use crate::error::{CliError, CliResult};
 use crate::report::{Reporter, Settings, Severity};
@@ -81,6 +82,30 @@ pub struct OutputArgs {
         help = "print each destination path, ended by a NUL byte"
     )]
     pub print0: bool,
+
+    #[arg(
+        long,
+        global = true,
+        value_name = "NAME",
+        help = "color theme, such as steelbore or tokyonight-light"
+    )]
+    pub theme: Option<String>,
+
+    #[arg(
+        long,
+        global = true,
+        overrides_with = "no_accessible",
+        help = "output for screen readers: plain lines, no animation, high contrast"
+    )]
+    pub accessible: bool,
+
+    #[arg(
+        long,
+        global = true,
+        overrides_with = "accessible",
+        help = "turn accessible output off, whatever the environment says"
+    )]
+    pub no_accessible: bool,
 }
 
 /// Whether an agent or a CI job runs this process.
@@ -147,6 +172,8 @@ impl OutputArgs {
         } else {
             self.color
         };
+        let stdout_is_terminal = io::stdout().is_terminal();
+        let stderr_is_terminal = io::stderr().is_terminal();
         Ok(Reporter::new(Settings {
             invocation: invocation.clone(),
             format,
@@ -155,8 +182,14 @@ impl OutputArgs {
             print0: self.print0,
             dry_run,
             fields: self.fields.clone(),
-            color_stdout: uses_color(when, format, operator, io::stdout().is_terminal()),
-            color_stderr: uses_color(when, format, operator, io::stderr().is_terminal()),
+            color_stdout: uses_color(when, format, operator, stdout_is_terminal),
+            color_stderr: uses_color(when, format, operator, stderr_is_terminal),
+            stdout_is_terminal,
+            stderr_is_terminal,
+            look: Preferences {
+                theme: self.theme.clone(),
+                accessible: (self.accessible || self.no_accessible).then_some(self.accessible),
+            },
         }))
     }
 
@@ -174,7 +207,7 @@ impl OutputArgs {
                 Some((name, value)) => (name.to_string(), Some(value.to_string())),
                 None => (word.to_string(), None),
             };
-            if matches!(name.as_str(), "--format" | "--color") && value.is_none() {
+            if matches!(name.as_str(), "--format" | "--color" | "--theme") && value.is_none() {
                 value = words.next().map(|next| next.to_string());
             }
             let value = value.unwrap_or_default();
@@ -182,6 +215,11 @@ impl OutputArgs {
                 "--json" => found.json = true,
                 "--print0" | "-0" => found.print0 = true,
                 "--no-color" => found.no_color = true,
+                "--theme" => found.theme = Some(value),
+                "--accessible" | "--no-accessible" => {
+                    found.accessible = name == "--accessible";
+                    found.no_accessible = !found.accessible;
+                }
                 "--format" => found.format = Format::from_str(&value, false).ok(),
                 "--color" => found.color = ColorWhen::from_str(&value, false).ok(),
                 _ => {}

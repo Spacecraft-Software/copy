@@ -1,3 +1,4 @@
+use crate::appearance::Preferences;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,7 +62,7 @@ pub struct ProgressBarConfig {
     pub head: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProgressColorConfig {
     pub bar: String,
@@ -79,6 +80,33 @@ pub struct Config {
     pub backup: BackupConfig,
     pub reflink: ReflinkConfig,
     pub progress: ProgressConfig,
+    pub theme: ThemeConfig,
+    pub accessibility: AccessibilityConfig,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThemeConfig {
+    /// Empty: whatever the user or the system declares.
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AccessibilityConfig {
+    /// Absent: decided by the environment. `false` also overrules its hints.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+impl From<&Config> for Preferences {
+    fn from(config: &Config) -> Self {
+        let name = &config.theme.name;
+        Self {
+            theme: (!name.is_empty()).then(|| name.clone()),
+            accessible: config.accessibility.enabled,
+        }
+    }
 }
 
 impl Default for CopyConfig {
@@ -149,15 +177,6 @@ impl Default for ProgressBarConfig {
     }
 }
 
-impl Default for ProgressColorConfig {
-    fn default() -> Self {
-        Self {
-            bar: "white".to_string(),
-            message: "white".to_string(),
-        }
-    }
-}
-
 impl Config {
     pub fn to_toml_string(&self) -> Result<String, toml::ser::Error> {
         toml::to_string_pretty(self)
@@ -222,6 +241,16 @@ impl Config {
             && let Some(mode) = reflink.mode
         {
             self.reflink.mode = mode;
+        }
+
+        if let Some(theme) = partial.theme {
+            self.theme = theme;
+        }
+
+        if let Some(accessibility) = partial.accessibility
+            && accessibility.enabled.is_some()
+        {
+            self.accessibility = accessibility;
         }
 
         if let Some(progress) = partial.progress {
@@ -318,6 +347,8 @@ pub struct PartialConfig {
     pub backup: Option<PartialBackupConfig>,
     pub reflink: Option<PartialReflinkConfig>,
     pub progress: Option<PartialProgressConfig>,
+    pub theme: Option<ThemeConfig>,
+    pub accessibility: Option<AccessibilityConfig>,
 }
 
 #[cfg(test)]

@@ -734,6 +734,9 @@ pub fn preprocess_multiple(
         };
 
         if metadata.is_dir() {
+            if !options.recursive {
+                return Err(CopyError::NeedsRecursive(source.clone()));
+            }
             let dir_plan = preprocess_directory(source, source, destination, options)
                 .map_err(|e| e.at(source, destination))?;
             plan.merge(dir_plan);

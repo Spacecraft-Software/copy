@@ -15,6 +15,8 @@
   - [Backup Settings](#backup-settings)
   - [Reflink (Copy-on-Write)](#reflink-copy-on-write)
   - [Progress Bar Customization](#progress-bar-customization)
+  - [Theme](#theme)
+  - [Accessibility](#accessibility)
 - [Complete Configuration Example](#complete-configuration-example)
 - [Use Cases](#use-cases)
 
@@ -349,8 +351,8 @@ empty = "░"        # Character for empty portion
 head = "▒"         # Character for progress head
 
 [progress.color]
-bar = "white"      # Progress bar color
-message = "white"  # Message text color
+bar = ""           # Progress bar color. Empty: the color of the theme
+message = ""       # Message text color. Empty: the terminal's own
 ```
 
 **Progress Styles:**
@@ -379,6 +381,67 @@ message = "green"
 **Result:**
 ```
 Copying: 67/100 [=========================>·········] files 67% | 1.2GB/1.8GB | 45.3MB/s | Elapsed: 00:27 | ETA:00:16
+```
+
+### Theme
+
+The colors of tags, of `copy config show` and of the progress bar come from a
+theme.
+```toml
+[theme]
+name = "tokyonight"  # Empty: see below
+```
+
+The first of these that names a known theme decides:
+
+1. `--theme NAME`, then `name` in the config file
+2. `active` under `[theme]` in `~/.config/steelbore/theme.toml`
+3. The variable `SPACECRAFT_THEME`
+4. `active` under `[theme]` in `/etc/steelbore/theme.toml`
+5. `steelbore`, which is Steelbore Modern
+
+An unknown name is passed over with a warning. The names are:
+
+- Dark: `steelbore`, `steelbore-blue`, `steelbore-magnetar`,
+  `steelbore-biolume`, `tokyonight`, `steelbore-hanzosteel`,
+  `steelbore-blackpinkpanther`, `steelbore-green`, `steelbore-greenalt`,
+  `steelbore-umbra-cvd`
+- Light: `steelbore-navywhite`, `steelbore-dawn`, and each other dark name with
+  `-light`, such as `tokyonight-light`
+- `steelbore-mono`, which uses the terminal's own colors
+
+All but the last have a variant ending in `-high-contrast`. Most have `-cvd` and
+`-cvd-high-contrast` for color-vision deficiency. A variant is also chosen by:
+
+- `NO_COLOR`: `steelbore-mono`
+- `cvd = true` in a `theme.toml`: the `-cvd` variant
+- Accessible mode, or `high-contrast = true` in a `theme.toml`: the
+  `-high-contrast` variant
+
+In a terminal, `-v` prints the theme in use and what decided it.
+
+### Accessibility
+
+Accessible mode is for screen readers and speech synthesizers.
+```toml
+[accessibility]
+enabled = true
+```
+
+- Progress is a new line such as `Copying: 40%`, at most once per second.
+  Nothing is redrawn.
+- Questions and `-v` lines use words: `copied 'a' to 'b'`, not `'a' -> 'b'`.
+- Colors have high contrast.
+
+The first of these decides: `--accessible` or `--no-accessible`, the variable
+`SPACECRAFT_A11Y` (`1` or `0`), `enabled` in the config file. If none is set,
+`NO_COLOR`, `TERM=dumb` or GTK's accessibility modules (`gail` and `atk`) turn it
+on.
+
+Output into a pipe or a file keeps its usual form, because scripts read it. Only
+`--accessible` on the command line changes it, for example for a synthesizer:
+```bash
+copy --accessible -v -r src/ dst/ 2>&1 | espeak-ng
 ```
 
 ## Complete Configuration Example
@@ -447,10 +510,19 @@ filled = "█"
 empty = "░"
 head = "▒"
 
-# Supported progress bar colors: black, red, green, yellow, blue, magenta, cyan, white
+# Empty: the color of the theme. Or: black, red, green, yellow, blue, magenta, cyan, white
 [progress.color]
-bar = "white"
-message = "white"
+bar = ""
+message = ""
+
+# Color theme, such as "steelbore" or "tokyonight-light"
+# Empty: the theme that the user or the system declares
+[theme]
+name = ""
+
+# Output for screen readers. Decided by the environment when not set
+[accessibility]
+# enabled = true
 ```
 
 ## Use Cases

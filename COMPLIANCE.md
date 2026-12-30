@@ -24,6 +24,8 @@ settled them on 2026-12-29 (PRD §5).
 | CLI Standard §5, output into a pipe | A pipe gets text, not JSON. JSON needs `--json`, `--format` or a detected agent or CI job | Scripts read the output of `cp -v` as text | 2026-12-29 |
 | CLI Standard §1, stdout carries only data | The `-v` lines go to stdout | `cp -v` and `mv -v` do the same | 2026-12-29 |
 | CLI Standard §7, control characters in arguments | Accepted in file names, and escaped in text output. `--print0` prints names unchanged | A copy tool has to handle every name the file system allows | 2026-12-29 |
+| §11.6.3 Light or dark | A theme's `dark`, `light` and `follow-color-scheme` keys are read but not used | A terminal program is not told which of the two applies | 2026-12-30 |
+| §18 Accessible mode, output into a pipe | Only `--accessible` on the command line changes it. `SPACECRAFT_A11Y`, the config file and the hints apply to a terminal | Scripts read the output of `cp -v` as text | 2026-12-30 |
 | §2 Naming | `copy` and `move` are plain names, not codenames | They say which commands they replace | 2026-12-29 |
 | CI gates (§3.1, §4.3, §6.5) | GitHub Actions is off. The checks in `AGENTS.md` are run locally before each merge | Avoids billing limits | 2026-12-29 |
 
@@ -43,7 +45,7 @@ settled them on 2026-12-29 (PRD §5).
 | CLI Standard, `--format explore` | No interactive view; it prints a warning and falls back to JSON | Not planned |
 | CLI Standard, `schema --format anthropic`, `openai`, `gemini`, `mcp` | Recommended only; `schema` prints plain JSON Schema | Not planned |
 | Agentic CLI, omitting null fields | An action keeps `"bytes": null`, so that every row has the same fields | Not planned |
-| §11 Colors and themes, §18 Accessibility | All of it | M6 |
+| §18.4 Accessibility check | Read through the `espeak-ng` synthesizer, but not yet by a person with a screen reader | Not planned |
 | §8 Manual, §20 Requirements, §21 Traceability, §23 Interfaces | No Texinfo manual, and no requirement is traced to its evidence | M7 |
 | §21.2 Evidence for Category A | Tests only; no fuzzing or exhaustive checks | M7 |
 | §22 Budgets | None declared | M7 |

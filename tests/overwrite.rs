@@ -105,6 +105,21 @@ fn yes_overwrites_without_asking() {
 }
 
 #[test]
+fn accessible_mode_asks_in_words() {
+    for binary in BOTH {
+        for (keys, code, content) in [("y\n", Some(0), "new"), ("\n", Some(1), "old")] {
+            let dir = fixture();
+            let (exit, shown) = ask(binary, dir.path(), &["--accessible", "a", "b"], keys);
+            assert_eq!(exit, code, "{binary}: {shown}");
+            assert_eq!(read(dir.path(), "b"), content, "{binary}");
+            let question = "overwrite 'b'? Type y for yes. Press Enter for no: ";
+            assert!(shown.contains(question), "{binary}: {shown}");
+            assert!(!shown.contains('\x1b') && !shown.contains('█'), "{shown}");
+        }
+    }
+}
+
+#[test]
 fn only_yes_at_the_prompt_overwrites() {
     let answers = [
         ("y\n", Some(0), "new"),

@@ -216,7 +216,7 @@ impl fmt::Display for CopyError {
         let pair = |f: &mut fmt::Formatter<'_>, source: &Path, destination: &Path, what: &str| {
             write!(
                 f,
-                "`{}` -> `{}`: {what}",
+                "`{}` to `{}`: {what}",
                 source.display(),
                 destination.display()
             )

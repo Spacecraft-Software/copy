@@ -25,6 +25,12 @@ The `copy` fork, merged with upstream `cpx` 0.2.1.
 - Control characters in file names are escaped in text output.
 - Added `--dry-run`, `--fields`, `--quiet`, `--color`, `--no-color`,
   `--absolute-time` and `--print0`.
+- Colors come from the Steelbore themes: `--theme`, `[theme] name` in the config
+  file, `SPACECRAFT_THEME`, or the theme that the system declares. The progress
+  bar follows the theme unless `[progress.color]` names a color.
+- Added `--accessible`, `SPACECRAFT_A11Y` and `[accessibility] enabled` for screen
+  readers: plain progress lines, and words instead of symbols. `NO_COLOR` and
+  `TERM=dumb` turn it on in a terminal; `--no-accessible` turns it off.
 - `--help` has examples, and `--version` names the maintainer and the project.
 - Updated dependencies with known vulnerabilities and removed two unused ones.
 - Added `COMPLIANCE.md`, `SECURITY.md` and `SKILL.md`.
@@ -35,6 +41,7 @@ The `copy` fork, merged with upstream `cpx` 0.2.1.
 - A failed backup or destination removal now stops that file's copy.
 - A recursive copy that leaves out a socket or device node, a POSIX ACL that
   cannot be preserved, and a failing sparse-file probe no longer end in success.
+- `copy dir1 dir2 dest` without `-r` is refused, as it is for one directory.
 - `move -t DIR SOURCE` works with a single source.
 - `move` refuses to move a file onto itself (also through a symlink or hard
   link), over its own backup source, into itself or over a directory that

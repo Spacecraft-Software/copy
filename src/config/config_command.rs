@@ -1,11 +1,11 @@
 use super::loader::{find_config_files, load_config};
 use super::schema::Config;
+use crate::appearance::Role;
 use crate::cli::introspect::help_footer;
 use crate::error::{CliError, CliResult, ConfigError};
 use crate::problem::Problem;
 use crate::report::{Reporter, Severity, path_values, printable};
 use clap::Subcommand;
-use colored::Colorize;
 use serde_json::json;
 use std::fs;
 use std::io;
@@ -35,7 +35,6 @@ impl ConfigCommand {
     /// # Errors
     /// The problem to report.
     pub fn execute(&self, reporter: &Reporter) -> Result<(), Problem> {
-        colored::control::set_override(reporter.color_stdout());
         if !matches!(self, Self::Path) {
             reporter.refuse_print0()?;
         }
@@ -52,7 +51,7 @@ impl ConfigCommand {
                     return reporter.data(json!({ "path": path, "created": !dry_run }));
                 }
                 let verb = if *dry_run { "Would create" } else { "Created" };
-                let path = printable(&path).cyan();
+                let path = reporter.painted(Role::Structure, &printable(&path));
                 reporter.text(&format!("{verb} config file at: {path}\n"));
             }
             Self::Show => {
@@ -67,7 +66,7 @@ impl ConfigCommand {
                     reporter.message(Severity::Ok, "DEFAULTS", "no config file found", hint);
                 }
                 let toml = toml_text(&config).map_err(from_cli)?;
-                reporter.text(&highlighted(&toml));
+                reporter.text(&highlighted(&toml, reporter));
             }
             Self::Path => {
                 let path = find_config_files().into_iter().next();
@@ -118,15 +117,15 @@ fn toml_text(config: &Config) -> CliResult<String> {
         .map_err(|error| CliError::Config(ConfigError::InvalidValue(error.to_string())))
 }
 
-fn highlighted(toml: &str) -> String {
+fn highlighted(toml: &str, reporter: &Reporter) -> String {
     let mut text = String::new();
     for line in toml.lines() {
         let line = if line.starts_with('[') {
-            line.bright_blue().bold().to_string()
+            reporter.painted(Role::Accent, line)
         } else if let Some((name, value)) = line.split_once('=') {
-            format!("{}={}", name.green(), value.yellow())
+            format!("{}={value}", reporter.painted(Role::Structure, name))
         } else {
-            line.dimmed().to_string()
+            line.to_string()
         };
         text.push_str(&line);
         text.push('\n');
@@ -181,16 +180,25 @@ fn add_comments_to_config(toml: &str) -> String {
                 result.push_str("# Progress bar characters\n");
             }
             l if l.starts_with("[progress.color]") => {
-                result.push_str("# Supported progress bar colors: black, red, green, yellow, blue, magenta, cyan, white\n");
+                result.push_str("# Empty: the color of the theme. Or: black, red, green, yellow, blue, magenta, cyan, white\n");
             }
-            l if l.starts_with("[progress.behavior]") => {
-                result.push_str("# Progress bar behavior\n");
+            l if l.starts_with("[theme]") => {
+                result.push_str("\n# Color theme, such as \"steelbore\" or \"tokyonight-light\"\n");
+                result.push_str("# Empty: the theme that the user or the system declares\n");
+            }
+            l if l.starts_with("[accessibility]") => {
+                result.push_str(
+                    "\n# Output for screen readers. Decided by the environment when not set\n",
+                );
             }
             _ => {}
         }
 
         result.push_str(line);
         result.push('\n');
+        if line == "[accessibility]" {
+            result.push_str("# enabled = true\n");
+        }
     }
 
     result
