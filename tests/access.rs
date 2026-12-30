@@ -162,19 +162,35 @@ fn other_hard_links_that_keep_the_old_content_are_named() {
     assert!(!message(&output).contains("hard link"));
 
     // With `-a`, the other name is linked again, and nothing is left behind.
+    // Without it, both names are replaced, one after the other.
     let dir = fixture();
     let path = dir.path();
-    fs::create_dir(path.join("s")).expect("mkdir");
+    for name in ["s", "d", "d/s"] {
+        fs::create_dir(path.join(name)).expect("mkdir");
+    }
     fs::write(path.join("s/x"), "1").expect("write");
     fs::hard_link(path.join("s/x"), path.join("s/y")).expect("link");
-    for _ in 0..2 {
-        let output = copy(path, &["-a", "--verify", "s", "d"]);
-        assert!(output.status.success(), "{}", message(&output));
-        assert!(
-            !message(&output).contains("hard link"),
-            "{}",
-            message(&output)
-        );
-        fs::create_dir_all(path.join("d")).expect("mkdir");
+    for option in ["-a", "-r"] {
+        for has_third_name in [false, true] {
+            for name in ["d/s/x", "d/s/y", "third"] {
+                let _ = fs::remove_file(path.join(name));
+            }
+            fs::write(path.join("d/s/x"), "old").expect("write");
+            fs::hard_link(path.join("d/s/x"), path.join("d/s/y")).expect("link");
+            if has_third_name {
+                fs::hard_link(path.join("d/s/x"), path.join("third")).expect("link");
+            }
+            let output = copy(path, &[option, "--verify", "s", "d"]);
+            let text = message(&output);
+            assert!(output.status.success(), "{text}");
+            for name in ["d/s/x", "d/s/y"] {
+                assert_eq!(fs::read_to_string(path.join(name)).expect("read"), "1");
+            }
+            assert_eq!(
+                text.contains("hard link"),
+                has_third_name,
+                "{option} {text}"
+            );
+        }
     }
 }

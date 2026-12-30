@@ -875,7 +875,7 @@ status = "verified"
 [[requirement]]
 id = "CPY-SRS-080"
 group = "Keeping data safe"
-text = "When `copy --verify` replaces a file that has other hard links, `copy` shall name the file in a warning if other links keep the old content."
+text = "When `copy --verify` replaces a file that a copy without `--verify` writes to, `copy` shall name the file in a warning if other hard links to it keep the old content."
 rationale = "A copy without a check changes the content for all links."
 source = "CPY-NEED-002"
 priority = "mandatory"

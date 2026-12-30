@@ -187,10 +187,13 @@ the permission to create files in that directory.
 
 The new file replaces the old one, through a symbolic link too, and people keep
 the access that they had: owner, group, mode, access control list and extended
-attributes are those of the old file, and then @option{-p} applies as always.  If
-one of them cannot be kept, the old file stays and the program fails.  Only the
+attributes are those of the old file, and then @option{-p} applies as always.  As
+in a copy without a check, the set-user-ID bit, the set-group-ID bit, the sticky
+bit and file capabilities are not kept.  If anything else cannot be kept, the old file stays and the program fails.  Only the
 superuser can give a file to somebody else, so this happens with files of other
-users.  @option{--remove-destination} replaces such a file without keeping anything.
+users.  Options that ask for a new file keep nothing of the old one:
+@option{--remove-destination}, @option{-b}, and @option{-f} where the old file
+cannot be written to.
 Other hard links to the old file keep the old content, and a warning names the file.
 On macOS, access control lists are not carried over.
 

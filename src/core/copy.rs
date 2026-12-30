@@ -422,8 +422,9 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
         })
         .partition(|e| e.kind() == io::ErrorKind::Interrupted);
 
-    report_split(split, &plan, reporter);
-    errors.extend(create_preserved_links(&plan, &failed, &settled, options)?);
+    let linked = create_preserved_links(&plan, &failed, &split, &settled, options);
+    report_split(split, reporter);
+    errors.extend(linked?);
     preserve_directory_attrs(&plan, options)?;
 
     if !interruptions.is_empty() {
@@ -463,39 +464,33 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
     settled.finish()
 }
 
-/// Warn about names that keep the old content. Those that `--preserve=links` is
-/// about to link again do not count.
-fn report_split(split: Mutex<Vec<Split>>, plan: &CopyPlan, reporter: &Reporter) {
+/// Warn about files whose other names keep the old content.
+fn report_split(split: Mutex<Vec<Split>>, reporter: &Reporter) {
     // Implements: CPY-SRS-080
-    let mut split = split.into_inner().unwrap_or_else(PoisonError::into_inner);
-    if split.is_empty() {
-        return;
+    let split = split.into_inner().unwrap_or_else(PoisonError::into_inner);
+    // Each replaced name takes one link away, so the first one saw them all.
+    let mut files: HashMap<_, (u64, u64)> = HashMap::new();
+    for old in &split {
+        let (links, replaced) = files.entry((old.device, old.inode)).or_default();
+        *links = old.links.max(*links);
+        *replaced += 1;
     }
-    let mut relinked = HashMap::new();
-    for task in &plan.preserved_links {
-        if let Ok(found) = task.destination.symlink_metadata() {
-            *relinked.entry((found.dev(), found.ino())).or_insert(0) += 1;
+    for old in &split {
+        let is_split = files
+            .get(&(old.device, old.inode))
+            .is_some_and(|(links, replaced)| links > replaced);
+        if is_split && let Some(name) = &old.name {
+            reporter.message(
+                Severity::Warn,
+                "HARD_LINKS",
+                &format!(
+                    "`{}` had other hard links, which keep the old content",
+                    printable(name)
+                ),
+                None,
+            );
         }
     }
-    split.retain(|old| {
-        let relinked = relinked.get(&(old.device, old.inode)).copied();
-        old.others > relinked.unwrap_or(0)
-    });
-    let Some(first) = split.first() else {
-        return;
-    };
-    let name = printable(&first.name);
-    let what = match split.len() {
-        1 => format!("`{name}` has"),
-        2 => format!("`{name}` and 1 more file have"),
-        count => format!("`{name}` and {} more files have", count - 1),
-    };
-    reporter.message(
-        Severity::Warn,
-        "HARD_LINKS",
-        &format!("{what} other hard links, which keep the old content"),
-        None,
-    );
 }
 
 fn links_created(reporter: &Reporter, count: usize, kind: &str) {
@@ -661,16 +656,28 @@ struct Progress<'a> {
     overall_pb: Option<&'a ProgressBar>,
     completed_files: &'a AtomicUsize,
     total_files: usize,
-    /// `--verify`: files that were replaced and had other hard links.
+    /// `--verify`: the existing files that were replaced.
     split: &'a Mutex<Vec<Split>>,
 }
 
-/// A replaced file whose other names still have the old content.
+/// A name that no longer stands for the old file.
 struct Split {
-    name: PathBuf,
+    /// None if `--preserve=links` replaced it, as it does without a check.
+    name: Option<PathBuf>,
     device: u64,
     inode: u64,
-    others: u64,
+    links: u64,
+}
+
+impl Split {
+    fn new(name: Option<&Path>, old: &std::fs::Metadata) -> Self {
+        Self {
+            name: name.map(Path::to_path_buf),
+            device: old.dev(),
+            inode: old.ino(),
+            links: old.nlink(),
+        }
+    }
 }
 
 /// What was at the destination before the copy.
@@ -786,15 +793,9 @@ fn copy_verified(
         }
         std::fs::rename(&staged, &target)?;
         if let Some(old) = &written_to
-            && old.metadata().nlink() > 1
             && let Ok(mut split) = progress.split.lock()
         {
-            split.push(Split {
-                name: destination.to_path_buf(),
-                device: old.metadata().dev(),
-                inode: old.metadata().ino(),
-                others: old.metadata().nlink() - 1,
-            });
+            split.push(Split::new(Some(destination), old.metadata()));
         }
         Ok(())
     };
@@ -1050,6 +1051,7 @@ fn finish_file(
 fn create_preserved_links(
     plan: &CopyPlan,
     failed: &HashSet<&Path>,
+    split: &Mutex<Vec<Split>>,
     settled: &Settled,
     options: &CopyOptions,
 ) -> CopyResult<Vec<CopyError>> {
@@ -1066,9 +1068,14 @@ fn create_preserved_links(
             continue;
         }
         let overwrites = settled.guard(&task.source, &task.destination, Effect::Relink, options)?;
-        if task.destination.symlink_metadata().is_ok() {
+        if let Ok(old) = task.destination.symlink_metadata() {
             clear_destination(&task.source, &task.destination, options)
                 .map_err(|e| e.at(&task.source, &task.destination))?;
+            if options.verify.is_some()
+                && let Ok(mut split) = split.lock()
+            {
+                split.push(Split::new(None, &old));
+            }
         }
         std::fs::hard_link(&task.source, &task.destination)
             .map_err(|e| CopyError::from(e).at(&task.source, &task.destination))?;

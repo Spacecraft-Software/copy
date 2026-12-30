@@ -585,7 +585,7 @@ If @code{copy --verify} cannot keep the owner, the group, the access rules or an
 @*CPY-NEED-002, mandatory, test, verified.
 
 @item CPY-SRS-080
-When @code{copy --verify} replaces a file that has other hard links, @code{copy} shall name the file in a warning if other links keep the old content.
+When @code{copy --verify} replaces a file that a copy without @code{--verify} writes to, @code{copy} shall name the file in a warning if other hard links to it keep the old content.
 
 @emph{Why:} A copy without a check changes the content for all links.
 @*CPY-NEED-002, mandatory, test, verified.

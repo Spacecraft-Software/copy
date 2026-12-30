@@ -109,8 +109,14 @@ impl Access {
         // before the mode is set: with a list, the mode has the mask in the
         // place of the group.
         let list = self.labels.iter().find(|(name, _)| name == ACL);
-        if list.is_none() && matches!(xattr::get(path, ACL), Ok(Some(_))) {
-            xattr::remove(path, ACL).map_err(Lost::new("access control list"))?;
+        if list.is_none() {
+            match xattr::get(path, ACL) {
+                Ok(Some(_)) => xattr::remove(path, ACL),
+                Ok(None) => Ok(()),
+                Err(error) if error.kind() == io::ErrorKind::Unsupported => Ok(()),
+                Err(error) => Err(error),
+            }
+            .map_err(Lost::new("access control list"))?;
         }
         std::fs::set_permissions(path, Permissions::from_mode(self.metadata.mode() & 0o777))
             .map_err(Lost::new("mode"))?;
