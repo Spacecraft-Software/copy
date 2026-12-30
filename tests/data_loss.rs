@@ -366,3 +366,24 @@ fn success_means_that_the_copy_is_there() {
     );
     assert_eq!(mode & 0o700, 0o700);
 }
+
+#[test]
+fn a_backup_of_a_link_is_followed_by_the_copy() {
+    // Verifies: CPY-SRS-034
+    // The link went to the backup name, and then the copy was refused.
+    for option in ["-b", "-b=numbered"] {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path();
+        fs::write(path.join("a"), "new").unwrap();
+        fs::write(path.join("old"), "old").unwrap();
+        std::os::unix::fs::symlink("old", path.join("link")).unwrap();
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_copy"))
+            .args(["--no-config", "--yes", option, "a", "link"])
+            .current_dir(path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(fs::read_to_string(path.join("link")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(path.join("old")).unwrap(), "old");
+    }
+}

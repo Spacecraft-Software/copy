@@ -17,7 +17,7 @@ use crate::core::inventory::{Inventory, flush_rename};
 use crate::error::{CopyError, CopyResult};
 use crate::report::{Action, Record, Severity};
 use crate::utility::backup::{create_backup, generate_backup_path};
-use crate::utility::helper::{SAME_FILE, same_file};
+use crate::utility::helper::{SAME_FILE, create_staging, remove_staging, same_file};
 use crate::utility::overwrite::{Consent, Overwrite, announce};
 use crate::utility::preprocess::require_directory;
 use std::collections::HashSet;
@@ -25,10 +25,7 @@ use std::ffi::OsStr;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-/// Disambiguates concurrent staging directories within a single process.
-static STAGING_COUNTER: AtomicU64 = AtomicU64::new(0);
+use std::sync::atomic::Ordering;
 
 /// Refusal for a target that was free when the user was asked.
 const APPEARED: &str = "a file appeared there during the move; not overwritten";
@@ -306,24 +303,14 @@ fn move_via_copy(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let staging = unique_staging_dir(dest_parent);
-    std::fs::create_dir(&staging).map_err(|error| CopyError::path(dest_parent, error))?;
+    let staging =
+        create_staging(dest_parent).map_err(|error| CopyError::path(dest_parent, error))?;
     let staging_handle = std::fs::File::open(&staging);
 
     let placed = place_via_staging(&inventory, source, target, &staging, may_replace, options);
     // On success the staging directory is empty. On failure it holds only
     // copies, so a failed cleanup loses nothing and must not hide the cause.
-    if let Err(error) = std::fs::remove_dir_all(&staging) {
-        options.reporter.message(
-            Severity::Warn,
-            "CLEANUP",
-            &format!(
-                "the temporary directory `{}` could not be removed: {error}",
-                staging.display()
-            ),
-            None,
-        );
-    }
+    remove_staging(&staging, &options.reporter);
     placed?;
 
     // The rename must be on the storage too before the source goes.
@@ -436,15 +423,6 @@ fn source_kept(source: &Path, target: &Path, error: &io::Error) -> CopyError {
         error.kind(),
         format!("copied, but the source could not be removed: {error}"),
     )
-}
-
-fn unique_staging_dir(parent: &Path) -> PathBuf {
-    let counter = STAGING_COUNTER.fetch_add(1, Ordering::Relaxed);
-    parent.join(format!(
-        ".copy-move-staging-{}-{}",
-        std::process::id(),
-        counter
-    ))
 }
 
 /// Resolve the final target path, moving `source` *into* `destination` when the

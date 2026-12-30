@@ -560,4 +560,10 @@ When @code{--verify} is given and a checksum differs, @code{move} shall keep the
 @emph{Why:} The source is then the only good copy.
 @*CPY-NEED-002, mandatory, test, verified.
 
+@item CPY-SRS-076
+When @code{--verify} is given, @code{copy} shall leave what is at the destination of a file unchanged until the checksum of the copy is the same as that of the source.
+
+@emph{Why:} A wrong copy that replaces a good file does more harm than no copy.
+@*CPY-NEED-002, mandatory, test, verified.
+
 @end table

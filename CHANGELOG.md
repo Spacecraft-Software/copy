@@ -40,6 +40,8 @@ The `copy` fork, merged with upstream `cpx` 0.2.1.
   target into a link to itself, and `copy link link` deleted the link.
 - `copy -b` makes a backup also when a link or a named pipe replaces a file.
   Before, the old file was lost.
+- `copy -b` onto a symbolic link replaces the link. Before, the link went to the
+  backup name, and the copy was refused.
 - `move --yes` with several sources stops when the destination is no longer a
   directory. Before, the files could replace each other.
 - `copy --resume` compares the content of files of the same size. Before, a file
@@ -58,7 +60,8 @@ The `copy` fork, merged with upstream `cpx` 0.2.1.
 - `ignore` lists directories now, in place of `jwalk`, which is unmaintained.
 - Added `--verify`, which reads each copy and its source again and compares
   checksums: XXH3, or with an installed program MD5, SHA-1, SHA-2, SHA-3, BLAKE2b,
-  BLAKE3, SM3 or XXH64/128. `move --verify` keeps the source when they differ.
+  BLAKE3, SM3 or XXH64/128. When they differ, `move` keeps the source, and `copy`
+  leaves an existing file as it was. `--chksum` is another name for it.
 - `move` to another file system waits until the storage has the copy before it
   removes the source, so a power failure cannot lose both. This takes longer.
 - `move` to another file system removes only what it copied. A file that changes

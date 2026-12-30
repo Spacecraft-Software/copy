@@ -831,3 +831,13 @@ source = "CPY-NEED-002"
 priority = "mandatory"
 method = "Test"
 status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-076"
+group = "Keeping data safe"
+text = "When `--verify` is given, `copy` shall leave what is at the destination of a file unchanged until the checksum of the copy is the same as that of the source."
+rationale = "A wrong copy that replaces a good file does more harm than no copy."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"

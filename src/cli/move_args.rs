@@ -140,6 +140,7 @@ pub struct MoveArgs {
 
     #[arg(
         long = "verify",
+        visible_alias = "chksum",
         value_name = "ALGORITHM",
         default_missing_value = "xxh3",
         num_args = 0..=1,

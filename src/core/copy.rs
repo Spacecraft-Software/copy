@@ -1,5 +1,5 @@
 // Implements: CPY-SRS-001, CPY-SRS-005, CPY-SRS-015, CPY-SRS-018, CPY-SRS-033
-// Implements: CPY-SRS-035, CPY-SRS-039, CPY-SRS-041
+// Implements: CPY-SRS-035, CPY-SRS-039, CPY-SRS-041, CPY-SRS-076
 
 use crate::cli::args::{BackupMode, CopyOptions, FollowSymlink};
 #[cfg(target_os = "linux")]
@@ -10,8 +10,8 @@ use crate::report::{Action, Record, Reporter, Severity, printable};
 use crate::utility::backup::{create_backup, generate_backup_path};
 use crate::utility::helper::{
     BACKUP_IS_SOURCE, SAME_FILE, clear_destination, create_directories, create_fifo,
-    create_hardlink, create_symlink, discard_incomplete, process_umask, same_dir_entry, same_file,
-    truncate_filename, wait_for_data,
+    create_hardlink, create_staging, create_symlink, discard_incomplete, process_umask,
+    remove_staging, same_dir_entry, same_file, truncate_filename, wait_for_data,
 };
 use crate::utility::overwrite::{Action as Effect, Settled, announce, occupied, settle};
 use crate::utility::preprocess::{
@@ -493,10 +493,6 @@ fn copy_core(
         return Ok(overwrites);
     }
 
-    if let Some(verifier) = &options.verify {
-        verifier.refuse_streams(source, destination)?;
-    }
-
     // Refuse to copy a file onto itself (also via a symlink or hard link to
     // it): the destination would be truncated before it is read. GNU cp
     // allows it only with --force --backup, where the backup becomes the source.
@@ -506,6 +502,34 @@ fn copy_core(
     let overwrites =
         dest_lmeta.is_some() && settled.guard(source, destination, Effect::Write, options)?;
     let mut is_same_file = dest_lmeta.is_some() && same_file(source, destination);
+    let progress = Progress {
+        multi,
+        overall_pb,
+        completed_files,
+        total_files,
+    };
+    let file = SourceFile {
+        size: file_size,
+        mode: file_mode,
+        maybe_sparse,
+    };
+    if let Some(verifier) = &options.verify {
+        verifier.refuse_streams(source, destination)?;
+        let replaced = Replaced {
+            entry: dest_lmeta,
+            is_same_file,
+        };
+        copy_verified(
+            source,
+            destination,
+            &file,
+            replaced,
+            &progress,
+            settled,
+            options,
+        )?;
+        return Ok(overwrites);
+    }
     if is_same_file && options.remove_destination && !same_dir_entry(source, destination) {
         // A symlink or hard link to the source can be removed without
         // touching the source; the source's own directory entry cannot.
@@ -513,11 +537,13 @@ fn copy_core(
         is_same_file = false;
     }
     let backup_of_self;
+    let mut is_moved_away = false;
     let copy_from_backup =
         is_same_file && options.force && options.backup.is_some_and(|b| b != BackupMode::None);
     let source = if copy_from_backup {
         backup_of_self = generate_backup_path(destination, options.backup.unwrap())?;
         create_backup(destination, &backup_of_self)?;
+        is_moved_away = true;
         backup_of_self.as_path()
     } else {
         source
@@ -541,6 +567,7 @@ fn copy_core(
             ));
         }
         create_backup(destination, &backup_path)?;
+        is_moved_away = true;
     }
 
     if options.remove_destination {
@@ -558,23 +585,187 @@ fn copy_core(
                 });
             }
         }
-    } else if dest_lmeta.as_ref().is_some_and(|m| m.is_symlink())
+    } else if !is_moved_away
+        && dest_lmeta.as_ref().is_some_and(|m| m.is_symlink())
         && let Err(e) = std::fs::metadata(destination)
     {
         if options.force && e.raw_os_error() == Some(libc::ELOOP) {
             // -f: a destination that cannot be opened is removed and retried.
             std::fs::remove_file(destination)?;
         } else {
-            // GNU cp refuses to create the target of a dangling destination symlink.
-            return Err(CopyError::refused(
-                source,
-                destination,
-                io::ErrorKind::AlreadyExists,
-                "not writing through dangling symlink",
-            ));
+            return Err(dangling_symlink_error(source, destination));
         }
     }
 
+    write_file(source, destination, &file, &progress, options)?;
+    Ok(overwrites)
+}
+
+/// What the plan knows about a file.
+struct SourceFile {
+    size: u64,
+    mode: u32,
+    maybe_sparse: bool,
+}
+
+/// Where the progress of a copy is shown and counted.
+struct Progress<'a> {
+    multi: Option<&'a MultiProgress>,
+    overall_pb: Option<&'a ProgressBar>,
+    completed_files: &'a AtomicUsize,
+    total_files: usize,
+}
+
+/// What was at the destination before the copy.
+struct Replaced {
+    entry: Option<std::fs::Metadata>,
+    is_same_file: bool,
+}
+
+/// `--verify`: write and check the copy in a directory beside the destination,
+/// and rename it into place when it is right. Until then, nothing that was there
+/// is touched. It is refused in the same cases as a copy without a check.
+fn copy_verified(
+    source: &Path,
+    destination: &Path,
+    file: &SourceFile,
+    replaced: Replaced,
+    progress: &Progress,
+    settled: &Settled,
+    options: &CopyOptions,
+) -> CopyResult<()> {
+    let backup_mode = options.backup.filter(|mode| *mode != BackupMode::None);
+    let can_be_same = options.remove_destination && !same_dir_entry(source, destination)
+        || options.force && backup_mode.is_some();
+    if replaced.is_same_file && !can_be_same {
+        return Err(same_file_error(source, destination));
+    }
+    let backup_path = match backup_mode {
+        Some(mode) if destination.try_exists().unwrap_or(false) => {
+            Some(generate_backup_path(destination, mode)?)
+        }
+        _ => None,
+    };
+    if let Some(backup_path) = &backup_path
+        && !replaced.is_same_file
+        && same_file(source, backup_path)
+    {
+        return Err(CopyError::refused(
+            source,
+            destination,
+            io::ErrorKind::AlreadyExists,
+            BACKUP_IS_SOURCE,
+        ));
+    }
+
+    // Without an option that removes the entry, the file is written to as it is:
+    // through a symbolic link, and only with the permission to write.
+    let mut target = destination.to_path_buf();
+    let mut written_to = None;
+    if let Some(entry) = &replaced.entry
+        && backup_path.is_none()
+        && !options.remove_destination
+    {
+        let opened = std::fs::OpenOptions::new().write(true).open(destination);
+        match opened.and_then(|opened| opened.metadata()) {
+            Ok(metadata) => {
+                target = destination.canonicalize()?;
+                written_to = Some(metadata);
+            }
+            Err(error)
+                if entry.is_symlink()
+                    && destination.metadata().is_err()
+                    && !(options.force && error.raw_os_error() == Some(libc::ELOOP)) =>
+            {
+                return Err(dangling_symlink_error(source, destination));
+            }
+            Err(_) if options.force && !entry.is_dir() => {}
+            Err(error) => return Err(CopyError::from(error)),
+        }
+    }
+
+    let parent = target
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let staging = create_staging(parent).map_err(|error| CopyError::path(parent, error))?;
+    let staged = staging.join("file");
+    let put_in_place = || {
+        write_file(source, &staged, file, progress, options)?;
+        if let Some(old) = &written_to {
+            keep_owner_and_mode(old, &staged, options)?;
+        }
+        if options.abort.load(Ordering::Relaxed) {
+            return Err(CopyError::interrupted());
+        }
+        // The copy may have taken long enough for a file to appear.
+        if destination.symlink_metadata().is_ok() {
+            settled.guard(source, destination, Effect::Write, options)?;
+        }
+        if let Some(backup_path) = &backup_path {
+            create_backup(destination, backup_path)?;
+        }
+        std::fs::rename(&staged, &target).map_err(CopyError::from)
+    };
+    let result = put_in_place();
+    remove_staging(&staging, &options.reporter);
+    result.map_err(|error| error.renamed(&staged, destination))
+}
+
+/// A file that is written to keeps its owner and mode, unless the source's are
+/// asked for.
+fn keep_owner_and_mode(
+    old: &std::fs::Metadata,
+    staged: &Path,
+    options: &CopyOptions,
+) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+    let new = staged.metadata()?;
+    if !options.preserve.ownership && (new.uid(), new.gid()) != (old.uid(), old.gid()) {
+        match chown(staged, Some(old.uid()), Some(old.gid())) {
+            // Only root can give files away. As with `mv`, it is ours then.
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
+            result => result?,
+        }
+    }
+    // `finish_file` made it read-only when the source is.
+    if !options.preserve.mode && new.mode() & 0o200 != 0 {
+        // Writing to a file takes the special bits away.
+        let mode = old.mode() & 0o777;
+        std::fs::set_permissions(staged, std::fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+/// GNU cp refuses to create the target of a dangling destination symlink.
+fn dangling_symlink_error(source: &Path, destination: &Path) -> CopyError {
+    CopyError::refused(
+        source,
+        destination,
+        io::ErrorKind::AlreadyExists,
+        "not writing through dangling symlink",
+    )
+}
+
+/// Copy the content and the attributes, and check them if asked.
+fn write_file(
+    source: &Path,
+    destination: &Path,
+    file: &SourceFile,
+    progress: &Progress,
+    options: &CopyOptions,
+) -> CopyResult<()> {
+    let &SourceFile {
+        size: file_size,
+        mode: file_mode,
+        maybe_sparse,
+    } = file;
+    let &Progress {
+        multi,
+        overall_pb,
+        completed_files,
+        total_files,
+    } = progress;
     if let Some(reflink_mode) = options.reflink {
         use crate::cli::args::ReflinkMode;
         if reflink_mode != ReflinkMode::Never {
@@ -596,7 +787,7 @@ fn copy_core(
                         preserve::apply_preserve_attrs(source, destination, options.preserve)
                             .map_err(CopyError::from)?;
                     }
-                    return Ok(overwrites);
+                    return Ok(());
                 }
                 Err(_e) if reflink_mode == ReflinkMode::Always => {
                     return Err(CopyError::ReflinkFailed {
@@ -637,7 +828,7 @@ fn copy_core(
                 finish_file_bar(multi, file_pb);
                 update_progress(overall_pb, completed_files, total_files, options);
                 finish_file(source, destination, file_mode, options)?;
-                return Ok(overwrites);
+                return Ok(());
             }
             FastCopy::Fallback(src_file, dest_file, is_stream) => (src_file, dest_file, is_stream),
         }
@@ -723,8 +914,7 @@ fn copy_core(
     finish_file_bar(multi, file_pb);
 
     update_progress(overall_pb, completed_files, total_files, options);
-    finish_file(source, destination, file_mode, options)?;
-    Ok(overwrites)
+    finish_file(source, destination, file_mode, options)
 }
 
 /// `--verify`, before the attributes: they can take the right to read away, and

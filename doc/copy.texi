@@ -132,6 +132,7 @@ Make symbolic links, or hard links, instead of copies.
 Work on @var{n} files at once.  The default is 4.
 @item --verify
 @itemx --verify=@var{algorithm}
+@itemx --chksum=@var{algorithm}
 Check each copy.  @xref{Checking}.
 @item --dry-run
 Show what would be done, and change nothing.
@@ -176,8 +177,16 @@ move --verify=sha256 disk.img /mnt/archive/
 
 With @option{--verify}, each file is written to the storage, and then the source
 and the copy are read again and their checksums compared.  If they differ, the
-program fails.  @command{copy} leaves the wrong copy there; @option{--resume}
-replaces it.  @command{move} removes it and keeps the source.
+program fails, removes the wrong copy, and keeps the source.
+@option{--chksum} is another name for the option.
+
+@command{copy} makes and checks each copy in a temporary directory beside the
+destination, and renames it into place only when it is right.  Until then an
+existing file is unchanged, and no backup is made.  This needs room for both, and
+the permission to create files in that directory.  The new file replaces the old
+one: it goes through a symbolic link, and has the old owner and mode where a copy
+without a check would keep them, but other hard links to the old file keep the old
+content, and its access control list and extended attributes are not carried over.
 
 Without a name the algorithm is @code{xxh3}, which is built in and the fastest.
 It finds damage, but does not protect against somebody who changes files on
@@ -419,8 +428,10 @@ screen reader gets a hint about accessible mode.  @env{CLAUDECODE},
 Writes go to the destination.  Backups are named @file{@var{name}~} or
 @file{@var{name}.~@var{n}~} and stand beside the file that was replaced.  A copy
 that is interrupted can leave a file that is not complete; @option{--resume}
-finds and replaces it.  A move between file systems works in a temporary
-directory beside the destination and removes it at the end.  @code{copy config
+finds and replaces it.  A move between file systems, and a copy with
+@option{--verify}, work in a temporary directory beside the destination, named
+@file{.copy-staging-@var{n}-@var{n}}, and remove it at the end.  If they are
+killed, it stays and can be deleted.  @code{copy config
 init} writes the user's configuration file.  Used by: backup scripts.
 
 @item Rust library, internal

@@ -187,7 +187,7 @@ Backup and Reflink:
 Verification:
       --verify[=ALGORITHM] Read each copy and its source again and compare checksums
                            [xxh3|md5|sha1|sha224|sha256|sha384|sha512|sha3-256|
-                           sha3-512|blake2b|blake3|sm3|xxh64|xxh128]
+                           sha3-512|blake2b|blake3|sm3|xxh64|xxh128]; also --chksum
 
 Configuration:
       --config <PATH>      Use custom config file
@@ -214,7 +214,9 @@ Other:
 ## Checking copies
 
 `--verify` reads every copied file and its source again and compares checksums.
-A difference is an error, and `move` then keeps the source.
+A difference is an error: the wrong copy is removed, and `move` keeps the source.
+`copy` puts a file in its place only after the check, so a bad copy never replaces
+a good file. That needs room for both. `--chksum` is the same option.
 
 ```bash
 copy -r --verify photos/ /mnt/backup/          # XXH3, built in and fastest

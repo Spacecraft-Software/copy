@@ -246,3 +246,84 @@ fn a_move_works_into_a_folder_that_cannot_be_listed() {
     assert_eq!(read(&target), "A");
     assert_eq!(fs::read_dir(&parent).expect("read").count(), 1);
 }
+
+#[test]
+fn a_failed_check_changes_nothing_at_the_destination() {
+    // Verifies: CPY-SRS-076
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path();
+    let programs = fake_md5sum(path, UNRELIABLE);
+    fs::create_dir(path.join("d")).expect("mkdir");
+    fs::write(path.join("a"), "new").expect("write");
+    fs::write(path.join("d/old"), "old").expect("write");
+    std::os::unix::fs::symlink("old", path.join("d/link")).expect("symlink");
+
+    for (option, target) in [
+        ("-f", "d/old"),
+        ("-b", "d/old"),
+        ("--remove-destination", "d/old"),
+        ("-f", "d/link"),
+        ("-b", "d/link"),
+        ("--remove-destination", "d/link"),
+        ("-f", "d/none"),
+    ] {
+        let args = ["--yes", "--verify=md5", option, "a", target];
+        let output = run_with("copy", path, Some(&programs), &args);
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+        assert!(message(&output).contains(target), "{output:?}");
+        assert!(!message(&output).contains("staging"), "{output:?}");
+        assert_eq!(read(path.join("d/old")), "old", "{args:?}");
+        assert_eq!(
+            fs::read_link(path.join("d/link")).expect("link"),
+            Path::new("old")
+        );
+        let left = fs::read_dir(path.join("d")).expect("read").count();
+        assert_eq!(left, 2, "{args:?} left something behind");
+    }
+}
+
+#[test]
+fn a_checked_copy_replaces_like_an_unchecked_one() {
+    // Verifies: CPY-SRS-076
+    for option in ["--verify", "--chksum", "--chksum=xxh3"] {
+        let dir = TempDir::new().expect("temp dir");
+        let path = dir.path();
+        let mode = |mode| fs::Permissions::from_mode(mode);
+        fs::write(path.join("a"), "new").expect("write");
+        fs::write(path.join("old"), "old").expect("write");
+        fs::set_permissions(path.join("old"), mode(0o640)).expect("chmod");
+        std::os::unix::fs::symlink("old", path.join("link")).expect("symlink");
+        fs::write(path.join("backed"), "old").expect("write");
+        fs::write(path.join("locked"), "old").expect("write");
+        fs::set_permissions(path.join("locked"), mode(0o444)).expect("chmod");
+        let run = |args: &[&str]| {
+            let args = [&["--yes", option, "-p=timestamps"], args].concat();
+            run_with("copy", path, None, &args)
+        };
+
+        // Through the link, which stays, and with the mode that was there.
+        let output = run(&["a", "link"]);
+        assert!(output.status.success(), "{output:?}");
+        assert!(fs::symlink_metadata(path.join("link")).is_ok_and(|found| found.is_symlink()));
+        assert_eq!(read(path.join("old")), "new");
+        let found = fs::metadata(path.join("old")).expect("metadata").mode();
+        assert_eq!(found & 0o777, 0o640);
+
+        let output = run(&["-b", "a", "backed"]);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(read(path.join("backed")), "new");
+        assert_eq!(read(path.join("backed~")), "old");
+
+        // A file that may not be written is replaced only with `-f`.
+        let is_root = fs::metadata(path).expect("metadata").uid() == 0;
+        if !is_root {
+            assert_eq!(run(&["a", "locked"]).status.code(), Some(4));
+            assert_eq!(read(path.join("locked")), "old");
+        }
+        assert!(run(&["-f", "a", "locked"]).status.success());
+        assert_eq!(read(path.join("locked")), "new");
+
+        let names: Vec<_> = fs::read_dir(path).expect("read").flatten().collect();
+        assert_eq!(names.len(), 6, "{names:?}");
+    }
+}

@@ -136,6 +136,21 @@ impl CopyError {
         }
     }
 
+    /// Name `destination` where the error names the temporary file `staged`.
+    pub fn renamed(mut self, staged: &Path, destination: &Path) -> Self {
+        if let Self::CopyFailed {
+            destination: named, ..
+        }
+        | Self::ReflinkFailed {
+            destination: named, ..
+        } = &mut self
+            && named == staged
+        {
+            *named = destination.to_path_buf();
+        }
+        self
+    }
+
     /// The source and destination the error is about; the same path twice when
     /// it is about one.
     pub fn paths(&self) -> Option<(&Path, &Path)> {

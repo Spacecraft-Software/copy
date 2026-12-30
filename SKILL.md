@@ -40,7 +40,7 @@ nothing.
 - `-e PATTERN` leaves out matching files.
 - `-p=all` keeps mode, owner, times, links and extended attributes. The value
   needs the `=`.
-- `--verify` compares checksums after the copy, with XXH3. `--verify=sha256` and
+- `--verify` compares checksums before a copy replaces anything, with XXH3. `--verify=sha256` and
   others need a program of the system; without it the command exits with 2 and
   names the algorithms that can be used.
 - `--no-config` ignores the user's configuration files, for a predictable result.

@@ -13,7 +13,7 @@ use std::fs::File;
 use std::io;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Refusal of a backup that would replace the file to copy.
 pub const BACKUP_IS_SOURCE: &str = "backing up the destination might destroy source; not copied";
@@ -425,6 +425,32 @@ pub fn parse_reflink_mode(s: &str) -> Option<ReflinkMode> {
         "always" => Some(ReflinkMode::Always),
         "never" => Some(ReflinkMode::Never),
         _ => None,
+    }
+}
+
+/// Make a directory in `parent` for files that are not ready yet. Nobody else can
+/// put anything into it.
+pub fn create_staging(parent: &Path) -> io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    let number = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let staging = parent.join(format!(".copy-staging-{}-{number}", std::process::id()));
+    std::fs::DirBuilder::new().mode(0o700).create(&staging)?;
+    Ok(staging)
+}
+
+/// Remove what is left of it. It holds only copies, so a failure loses nothing
+/// and must not hide another error.
+pub fn remove_staging(staging: &Path, reporter: &Reporter) {
+    if let Err(error) = std::fs::remove_dir_all(staging) {
+        let name = staging.display();
+        reporter.message(
+            Severity::Warn,
+            "CLEANUP",
+            &format!("the temporary directory `{name}` could not be removed: {error}"),
+            None,
+        );
     }
 }
 
