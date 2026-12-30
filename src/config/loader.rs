@@ -5,13 +5,24 @@ use crate::error::{ConfigError, ConfigResult};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// The directory of the user's configuration files.
+///
+/// It is the same on every system, as the manual says, and all programs share
+/// the theme declaration in it. `dirs::config_dir` is another one on macOS.
+pub fn user_directory() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| Some(dirs::home_dir()?.join(".config")))
+}
+
 pub fn find_config_files() -> Vec<PathBuf> {
     let mut paths = Vec::new();
     let project_config = PathBuf::from("./copyconfig.toml");
     if project_config.exists() {
         paths.push(project_config);
     }
-    if let Some(config_dir) = dirs::config_dir() {
+    if let Some(config_dir) = user_directory() {
         let user_config = config_dir.join("copy").join("copyconfig.toml");
         if user_config.exists() {
             paths.push(user_config);
@@ -72,7 +83,7 @@ fn merge_ordered_config_files() -> Vec<PathBuf> {
         }
     }
 
-    if let Some(config_dir) = dirs::config_dir() {
+    if let Some(config_dir) = user_directory() {
         let user = config_dir.join("copy").join("copyconfig.toml");
         if user.exists() {
             paths.push(user);

@@ -377,7 +377,7 @@ Key options: `-t/--target-directory`, `--yes`, `-i/--interactive`, `-f/--force`,
 | Platform | Status | Notes |
 |----------|--------|-------|
 | **Linux** | ✅ Supported | copy_file_range fast path (kernel 4.5+), hole-preserving sparse copies |
-| macOS | 🧪 Experimental | no programs in the releases: build it with `cargo install`. The tests run on Macs in CI, but not all of them pass there yet |
+| macOS | 🧪 Experimental | no programs in the releases: build it with `cargo install`. The tests pass on Macs in CI; feedback from daily use is welcome |
 | Windows | 🔄 Planned | To be released |
 
 ## Quick Start for Developers

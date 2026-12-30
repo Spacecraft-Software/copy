@@ -8,13 +8,9 @@ use std::process::Command;
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 
-/// Where `copy config init` writes under a given HOME (dirs::config_dir()).
+/// Where `copy config init` writes under a given HOME.
 fn user_config_dir(home: &std::path::Path) -> std::path::PathBuf {
-    if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/copy")
-    } else {
-        home.join(".config/copy")
-    }
+    home.join(".config/copy")
 }
 
 /// Command for the copy binary, isolated from the developer's own config files

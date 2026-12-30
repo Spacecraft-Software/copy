@@ -75,14 +75,14 @@ jobs:
         if: runner.os == 'Linux'
         run: PATH="$PWD/target/release:$PATH" env -u CI tests/gnu/run.sh
 
-  # Not needed for a merge: GitHub does not always have a Mac, and not all tests
-  # pass there yet. `macos-latest` never got a machine, so the versions are named.
+  # Not needed for a merge, because GitHub does not always have a Mac. `macos-latest`
+  # never got a machine, so the versions are named.
   macos:
     name: Tests on ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: [macos-15, macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:

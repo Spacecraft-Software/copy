@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Ctrl-C while a file with holes is copied removes the incomplete copy, and such a file
+  is copied whole if its size changes meanwhile.
+- On macOS, copying from a pipe ends when the pipe does, files keep their holes, and
+  configuration is read from `~/.config`, as the manual says, and no longer from
+  `~/Library/Application Support`. Move an existing file there yourself.
+
 ## 0.3.0 - 2026-12-30
 
 The first release of the `copy` fork with `move`, merged with upstream `cpx` 0.2.1.
