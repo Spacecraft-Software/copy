@@ -10,6 +10,8 @@
 # so they run on every Linux of that processor. The runner, such as `qemu-arm`,
 # starts them on a machine with another processor; `none` does not start them,
 # and then packaging/try-programs.sh has to do that elsewhere.
+#
+# MANUAL can name a finished copy.info, for a machine without Texinfo.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -35,11 +37,12 @@ export RUSTFLAGS
 # Without the symbol tables, which take a fifth of the file.
 export CARGO_PROFILE_RELEASE_STRIP=symbols
 CARGO_TARGET_DIR=$work/target cargo build --locked --release --target "$target" >&2
-make info >&2
+manual=${MANUAL:-}
+[ -n "$manual" ] || { make info >&2; manual=target/doc-manual/copy.info; }
 
 mkdir "$work/$name"
 cp "target/$target/release/copy" "target/$target/release/move" \
-    target/doc-manual/copy.info LICENSE LICENSES/MIT.txt "$work/$name"
+    "$manual" LICENSE LICENSES/MIT.txt "$work/$name"
 
 cd "$work/$name"
 # An ARM Mac refuses a program without a valid signature. This one, `-`, names

@@ -60,6 +60,14 @@ jobs:
           path: target/release-files/
           if-no-files-found: error
 
+      # For the Mac, where Homebrew would have to build Texinfo first.
+      - run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends texinfo && make info
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manual
+          path: target/doc-manual/copy.info
+          if-no-files-found: error
+
   programs:
     name: Programs for ${{ matrix.name }}
     needs: source
@@ -111,9 +119,13 @@ jobs:
         with:
           name: source
           path: target/release-files
-      - run: brew install --quiet texinfo gnu-tar
-      - run: |
-          PATH="$(brew --prefix texinfo)/bin:$PATH"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: manual
+          path: target/manual
+      - env:
+          MANUAL: ${{ github.workspace }}/target/manual/copy.info
+        run: |
           packaging/build-programs.sh target/release-files/copy-[0-9]*.tar.gz x86_64-apple-darwin copy-macos-x86_64
           packaging/build-programs.sh target/release-files/copy-[0-9]*.tar.gz aarch64-apple-darwin copy-macos-aarch64 none
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -132,6 +144,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: "{source,programs-*}"
           path: files
           merge-multiple: true
       - run: cd files && sha256sum -- * | tee ../SHA256SUMS && mv ../SHA256SUMS .

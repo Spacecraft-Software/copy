@@ -27,7 +27,7 @@ rustPlatform.buildRustPackage {
     else
       fetchurl {
         url = "https://github.com/Spacecraft-Software/copy/releases/download/copy-v${version}/copy-${version}.tar.gz";
-        sha256 = "1da15b38a95fd61de419dd3d8e8e68844dea6216261e3bbaf33cede037c2c4d5";
+        sha256 = "174fd356d9b55ae0cad2eba2bae2592fe44bdeb626f8aa5d7b3d71b57a4491bc";
       };
 
   cargoLock.lockFile = ../Cargo.lock;
