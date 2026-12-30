@@ -15,6 +15,7 @@ use crate::utility::{
     exclude::{ExcludePattern, ExcludeRules, build_exclude_rules, parse_exclude_pattern_list},
     helper::{parse_backup_mode, parse_follow_symlink, parse_reflink_mode, parse_symlink_mode},
     preserve::PreserveAttr,
+    verify::{Algorithm, Verifier},
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
@@ -251,6 +252,18 @@ pub struct CLIArgs {
     )]
     pub reflink: Option<ReflinkMode>,
 
+    #[arg(
+        long = "verify",
+        visible_alias = "chksum",
+        value_name = "ALGORITHM",
+        default_missing_value = "xxh3",
+        num_args = 0..=1,
+        require_equals = true,
+        ignore_case = true,
+        help = "read each copied file and its source again and compare checksums; all but xxh3 need a program of the system"
+    )]
+    pub verify: Option<Algorithm>,
+
     // Config Options (Placed last as meta)
     #[arg(long, value_name = "PATH", help = "Use custom config file")]
     pub config: Option<PathBuf>,
@@ -290,6 +303,8 @@ pub struct CopyOptions {
     pub progress_bar: ProgressOptions,
     pub backup: Option<BackupMode>,
     pub reflink: Option<ReflinkMode>,
+    /// Compares each file with its source after the copy.
+    pub verify: Option<Verifier>,
     pub exclude_rules: Option<ExcludeRules>,
     pub abort: Arc<AtomicBool>,
 }
@@ -316,6 +331,7 @@ impl CopyOptions {
             progress_bar: ProgressOptions::default(),
             backup: None,
             reflink: None,
+            verify: None,
             exclude_rules: None,
             abort: Arc::new(AtomicBool::new(false)),
         }
@@ -343,39 +359,7 @@ impl CopyOptions {
             progress_bar: parse_progress_bar(config),
             backup: parse_backup_mode(&config.backup.mode),
             reflink: parse_reflink_mode(&config.reflink.mode),
-            exclude_rules: None,
-            abort: Arc::new(AtomicBool::new(false)),
-        }
-    }
-}
-
-impl From<&CLIArgs> for CopyOptions {
-    fn from(cli: &CLIArgs) -> Self {
-        Self {
-            recursive: cli.recursive,
-            parallel: cli.parallel,
-            resume: cli.resume,
-            reporter: Reporter::default(),
-            look: Preferences::default(),
-            update: cli.update,
-            no_clobber: cli.no_clobber,
-            force: cli.force,
-            overwrite: Overwrite::from_flags(cli.yes, cli.interactive),
-            parents: cli.parents,
-            preserve: match &cli.preserve {
-                None => PreserveAttr::none(),
-                Some(s) => {
-                    PreserveAttr::from_string(s).expect("unable to parse preserve attribute")
-                }
-            },
-            attributes_only: cli.attributes_only,
-            remove_destination: cli.remove_destination,
-            symbolic_link: cli.symbolic_link,
-            hard_link: cli.hard_link,
-            follow_symlink: FollowSymlink::NoDereference,
-            progress_bar: ProgressOptions::default(),
-            backup: cli.backup,
-            reflink: cli.reflink,
+            verify: None,
             exclude_rules: None,
             abort: Arc::new(AtomicBool::new(false)),
         }
@@ -402,7 +386,13 @@ impl CLIArgs {
         options.exclude_rules = build_exclude_rules(all_patterns).map_err(CliError::Exclude)?;
 
         // Validate conflicts
-        validate_conflicts(&options).map_err(CliError::Validation)?;
+        validate_conflicts(&options, self.verify.is_some()).map_err(CliError::Validation)?;
+
+        options.verify = self
+            .verify
+            .map(Verifier::new)
+            .transpose()
+            .map_err(CliError::Validation)?;
 
         // Handle attributes_only special case
         if options.attributes_only {
@@ -519,7 +509,21 @@ fn build_all_exclude_patterns(
     Ok(all_patterns)
 }
 
-fn validate_conflicts(options: &CopyOptions) -> Result<(), String> {
+fn validate_conflicts(options: &CopyOptions, verifies: bool) -> Result<(), String> {
+    if verifies {
+        let other = match options {
+            _ if options.symbolic_link.is_some() => Some("--symbolic-link"),
+            _ if options.hard_link => Some("--link"),
+            _ if options.attributes_only => Some("--attributes-only"),
+            _ => None,
+        };
+        if let Some(other) = other {
+            return Err(format!(
+                "--verify and {other} cannot be used together: no data is copied"
+            ));
+        }
+    }
+
     if options.no_clobber && options.backup.is_some_and(|b| b != BackupMode::None) {
         return Err("--backup and --no-clobber cannot be used together".to_string());
     }
@@ -616,6 +620,7 @@ mod tests {
             dereference_command_line: false,
             backup: None,
             reflink: None,
+            verify: None,
             exclude: Vec::new(),
             no_config: false,
             config: None,
@@ -654,6 +659,7 @@ mod tests {
             dereference_command_line: false,
             backup: None,
             reflink: None,
+            verify: None,
             exclude: Vec::new(),
             no_config: false,
             config: None,
@@ -692,6 +698,7 @@ mod tests {
             dereference_command_line: false,
             backup: None,
             reflink: None,
+            verify: None,
             exclude: Vec::new(),
             no_config: false,
             config: None,
@@ -730,6 +737,7 @@ mod tests {
             dereference_command_line: false,
             backup: None,
             reflink: None,
+            verify: None,
             exclude: Vec::new(),
             no_config: false,
             config: None,

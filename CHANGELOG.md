@@ -40,6 +40,10 @@ The `copy` fork, merged with upstream `cpx` 0.2.1.
   target into a link to itself, and `copy link link` deleted the link.
 - `copy -b` makes a backup also when a link or a named pipe replaces a file.
   Before, the old file was lost.
+- `copy -b` onto a symbolic link replaces the link. Before, the link went to the
+  backup name, and the copy was refused.
+- When the copy of a file fails, `-a` and `-p=links` leave its other hard links at
+  the destination alone. Before, they were deleted or linked to the old file.
 - `move --yes` with several sources stops when the destination is no longer a
   directory. Before, the files could replace each other.
 - `copy --resume` compares the content of files of the same size. Before, a file
@@ -56,6 +60,15 @@ The `copy` fork, merged with upstream `cpx` 0.2.1.
 - With `-L`, a broken link or a link that leads back to its own directory no
   longer stops the whole copy. The rest is copied, and the copy fails.
 - `ignore` lists directories now, in place of `jwalk`, which is unmaintained.
+- Added `--verify`, which reads each copy and its source again and compares
+  checksums: XXH3, or with an installed program MD5, SHA-1, SHA-2, SHA-3, BLAKE2b,
+  BLAKE3, SM3 or XXH64/128. When they differ, `move` keeps the source, and `copy`
+  leaves an existing file as it was. `--chksum` is another name for it.
+- `move` to another file system waits until the storage has the copy before it
+  removes the source, so a power failure cannot lose both. This takes longer.
+- `move` to another file system removes only what it copied. A file that changes
+  or appears meanwhile stays in the source, and `move` says so and fails. With
+  `--exclude` it also compares type and length now, not only the name.
 - The repository moved to <https://github.com/Spacecraft-Software/copy>. The old
   address leads there.
 - `spacecraft` is the default branch now. The install commands took the code of

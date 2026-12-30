@@ -366,3 +366,57 @@ fn success_means_that_the_copy_is_there() {
     );
     assert_eq!(mode & 0o700, 0o700);
 }
+
+#[test]
+fn a_backup_of_a_link_is_followed_by_the_copy() {
+    // Verifies: CPY-SRS-034
+    // The link went to the backup name, and then the copy was refused.
+    for option in ["-b", "-b=numbered"] {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path();
+        fs::write(path.join("a"), "new").unwrap();
+        fs::write(path.join("old"), "old").unwrap();
+        std::os::unix::fs::symlink("old", path.join("link")).unwrap();
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_copy"))
+            .args(["--no-config", "--yes", option, "a", "link"])
+            .current_dir(path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(fs::read_to_string(path.join("link")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(path.join("old")).unwrap(), "old");
+    }
+}
+
+#[test]
+fn a_failed_copy_leaves_the_other_names_of_the_file_alone() {
+    // Verifies: CPY-SRS-077
+    // The second name was replaced by a link to what was at the first one, or
+    // deleted if nothing was there.
+    for is_first_there in [true, false] {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path();
+        fs::create_dir_all(path.join("s")).unwrap();
+        fs::create_dir_all(path.join("d/s")).unwrap();
+        fs::write(path.join("s/a"), "new").unwrap();
+        fs::hard_link(path.join("s/a"), path.join("s/b")).unwrap();
+        fs::write(path.join("s/c"), "other").unwrap();
+        fs::set_permissions(path.join("s/a"), fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::File::open(path.join("s/a")).is_ok() {
+            return; // Nothing is unreadable for the superuser.
+        }
+        // Which name is first depends on the order in the directory.
+        for name in ["a", "b"] {
+            fs::write(path.join("d/s").join(name), name).unwrap();
+        }
+        if !is_first_there {
+            fs::remove_file(path.join("d/s/a")).unwrap();
+        }
+        assert!(!run("copy", path, &["-r", "-p=links", "s", "d"]));
+        if is_first_there {
+            assert_eq!(read(path, "d/s/a"), "a");
+        }
+        assert_eq!(read(path, "d/s/b"), "b");
+        assert_eq!(read(path, "d/s/c"), "other");
+    }
+}

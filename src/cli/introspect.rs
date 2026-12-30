@@ -301,7 +301,13 @@ fn spelling(arg: &Arg) -> String {
         .map_or("VALUE", |name| name.as_str());
     let mut forms = Vec::new();
     forms.extend(arg.get_short().map(|short| format!("-{short}")));
-    forms.extend(arg.get_long().map(|long| format!("--{long}")));
+    let aliases = arg.get_visible_aliases().unwrap_or_default();
+    forms.extend(
+        arg.get_long()
+            .into_iter()
+            .chain(aliases)
+            .map(|long| format!("--{long}")),
+    );
     if forms.is_empty() {
         return "positional".to_string();
     }

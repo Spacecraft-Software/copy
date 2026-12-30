@@ -5,3 +5,4 @@ pub mod overwrite;
 pub mod preprocess;
 pub mod preserve;
 pub mod progress_bar;
+pub mod verify;

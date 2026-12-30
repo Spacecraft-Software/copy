@@ -150,7 +150,7 @@ and Enter means no. `--yes` skips the question; `-f`, `-b`, `-u` and config file
 do not. With no terminal, or under an agent or CI job, they stop with exit code 2
 before changing anything. Scripts that overwrite files need `--yes`.
 
-`-p`, `-s`, `-b` and `--reflink` take their optional value only with `=`, as in `-p=all`.
+`-p`, `-s`, `-b`, `--reflink` and `--verify` take their optional value only with `=`, as in `-p=all`.
 
 ```
 copy [OPTIONS] <SOURCE>... <DESTINATION>
@@ -197,6 +197,11 @@ Backup and Reflink:
   -b, --backup[=MODE]      Backup existing files [none|simple|numbered|existing]
       --reflink[=WHEN]     CoW copy if supported [auto|always|never]
 
+Verification:
+      --verify[=ALGORITHM] Read each copy and its source again and compare checksums
+                           [xxh3|md5|sha1|sha224|sha256|sha384|sha512|sha3-256|
+                           sha3-512|blake2b|blake3|sm3|xxh64|xxh128]; also --chksum
+
 Configuration:
       --config <PATH>      Use custom config file
       --no-config          Ignore all config files
@@ -218,6 +223,26 @@ Other:
   -h, --help               Print help information
   -V, --version            Print version information
 ```
+
+## Checking copies
+
+`--verify` reads every copied file and its source again and compares checksums.
+A difference is an error: the wrong copy is removed, and `move` keeps the source.
+`copy` puts a file in its place only after the check, so a bad copy never replaces
+a good file. That needs room for both. `--chksum` is the same option.
+
+```bash
+copy -r --verify photos/ /mnt/backup/          # XXH3, built in and fastest
+move --verify=sha256 disk.img /mnt/archive/    # with sha256sum
+```
+
+All algorithms but `xxh3` need a program that is installed, such as `sha256sum`,
+`b2sum`, `b3sum`, `cksum`, `xxhsum` or `openssl`. If there is none, `copy` and
+`move` say which algorithms this system has, and change nothing. Named pipes and
+devices cannot be read twice, so they are refused; with `-r`, a named pipe is made
+again, without data. A `move` on one file system only
+renames, so there is nothing to compare, except for a directory with `--exclude`,
+which is copied.
 
 ## Scripts and agents
 
@@ -324,7 +349,7 @@ move --yes / -n / -u / -b src dst
 move -e '*.log' -p project/ /mnt/backup/project/   # cross-fs, skip logs, preserve attrs
 ```
 
-Options: `-t`, `--yes`, `-i`, `-f`, `-n`, `-u`, `-b`, `-v`, plus `-j`, `--reflink`, `-e`, `-p` on the cross-device fallback. Run `move --help` for details. `copy` and `move` install together.
+Options: `-t`, `--yes`, `-i`, `-f`, `-n`, `-u`, `-b`, `-v`, plus `-j`, `--reflink`, `--verify`, `-e`, `-p` on the cross-device fallback. Run `move --help` for details. `copy` and `move` install together.
 
 ## Performance
 
