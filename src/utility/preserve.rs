@@ -227,9 +227,9 @@ fn preserve_acl(source: &Path, destination: &Path, is_dir: bool) -> io::Result<(
         &["system.posix_acl_access"]
     };
     for name in names {
-        match xattr::get(source, name) {
+        match xattr::get_deref(source, name) {
             // An ACL the source really has must arrive, as with `cp -p`.
-            Ok(Some(value)) => xattr::set(destination, name, &value)?,
+            Ok(Some(value)) => xattr::set_deref(destination, name, &value)?,
             Ok(None) => {}
             // A filesystem without ACL support has none to lose.
             Err(e) if e.kind() == io::ErrorKind::Unsupported => {}
@@ -245,7 +245,7 @@ fn preserve_xattr(source: &Path, destination: &Path) -> io::Result<()> {
         return Ok(());
     }
 
-    let xattrs = match xattr::list(source) {
+    let xattrs = match xattr::list_deref(source) {
         Ok(attrs) => attrs,
         Err(e) => {
             if e.kind() == io::ErrorKind::Unsupported {
@@ -255,8 +255,8 @@ fn preserve_xattr(source: &Path, destination: &Path) -> io::Result<()> {
         }
     };
     for attr_name in xattrs {
-        if let Some(value) = xattr::get(source, &attr_name)? {
-            xattr::set(destination, &attr_name, &value)?;
+        if let Some(value) = xattr::get_deref(source, &attr_name)? {
+            xattr::set_deref(destination, &attr_name, &value)?;
         }
     }
     Ok(())
