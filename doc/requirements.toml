@@ -1,0 +1,783 @@
+# SPDX-FileCopyrightText: 2026 Mohamed Hammad <Mohamed.Hammad@SpacecraftSoftware.org>
+# SPDX-License-Identifier: CC-BY-SA-4.0
+
+# The needs and requirements of copy and move (Standard §20). This file is the
+# source; `requirements.texi` is made from it by `make requirements`, and
+# `tests/traceability.rs` fails when the two differ, when a requirement has no
+# evidence, or when a marker names an identifier that is not here.
+#
+# Identifiers are permanent. A requirement that no longer applies keeps its
+# number and gets the status "withdrawn".
+#
+# Status: draft, baselined, implemented, verified or withdrawn.
+
+[budgets]
+declared = "2026-12-30"
+machine = "Intel Core i7-8665U (4 cores, 8 threads), 30 GB of memory, NixOS with Linux 7.3"
+tree = "10,000 files of 4 KiB in 100 directories, in a tmpfs, with the default number of parallel operations"
+file = "one file of 1 GiB in a tmpfs"
+
+[[need]]
+id = "CPY-NEED-001"
+title = "Copy and move from a command line"
+text = "A person who knows cp and mv copies and moves files and directory trees from a terminal or a script, on Linux, with the option names they already use."
+
+[[need]]
+id = "CPY-NEED-002"
+title = "Keep every file"
+text = "No run destroys data that the user did not agree to lose. This holds when the user makes a mistake, when the disk fills up, and when the run is stopped halfway. The maintainer does not trade this for speed."
+
+[[need]]
+id = "CPY-NEED-003"
+title = "Know what happened"
+text = "The user can tell from the output and the exit code whether every item arrived, and which did not."
+
+[[need]]
+id = "CPY-NEED-004"
+title = "Run without a person"
+text = "A script, a CI job or a coding agent runs the programs, reads the result without guessing, and is never left waiting at a question."
+
+[[need]]
+id = "CPY-NEED-005"
+title = "Keep what belongs to a file"
+text = "Permissions, times, links and extended attributes survive a copy when the user asks for them."
+
+[[need]]
+id = "CPY-NEED-006"
+title = "Finish large jobs"
+text = "Trees of many files and files of many gigabytes are copied in a time and with an amount of memory that is known beforehand, and an interrupted job can be continued."
+
+[[need]]
+id = "CPY-NEED-007"
+title = "Read the output in any form"
+text = "A person who uses a screen reader, or who does not see colors, gets the same information as everyone else."
+
+[[need]]
+id = "CPY-NEED-008"
+title = "Set defaults once"
+text = "A user, a project or a system administrator writes down defaults, and none of them can switch off a safeguard."
+
+[[need]]
+id = "CPY-NEED-009"
+title = "Keep the programs maintainable"
+text = "One maintainer, or somebody who takes over, can see what the programs promise, what proves it, and what they are built from."
+
+# Copying
+
+[[requirement]]
+id = "CPY-SRS-001"
+group = "Copying"
+text = "When the destination does not exist, `copy` shall create it with the content of the source file."
+rationale = "This is what the program is for."
+source = "CPY-NEED-001"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-002"
+group = "Copying"
+text = "When the destination is an existing directory, `copy` shall place each source inside it under the name of the source."
+rationale = "cp does the same, and users rely on it."
+source = "CPY-NEED-001"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-003"
+group = "Copying"
+text = "When `--target-directory` is given, `copy` and `move` shall place every source inside that directory."
+rationale = "Commands such as xargs append the sources at the end."
+source = "CPY-NEED-001"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-004"
+group = "Copying"
+text = "When a source is a directory and `--recursive` is not in effect, `copy` shall exit with code 2 before it changes anything."
+rationale = "A directory that is left out silently looks like a finished copy."
+source = "CPY-NEED-003"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-005"
+group = "Copying"
+text = "When `--recursive` is given, `copy` shall reproduce every directory and file below a source directory."
+rationale = "Trees are the most common large job."
+source = "CPY-NEED-001"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-006"
+group = "Copying"
+text = "When a path matches an `--exclude` pattern, `copy` shall leave that path out."
+rationale = "Build output and caches do not belong in a copy."
+source = "CPY-NEED-001"
+priority = "expected"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-007"
+group = "Copying"
+text = "When `--resume` is given, `copy` shall skip a destination file only if its content equals that of the source."
+rationale = "A file of the right size can still hold the wrong data."
+source = "CPY-NEED-006"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-008"
+group = "Copying"
+text = "When `--update` is given, `copy` shall skip a source that is not newer than its destination."
+rationale = "cp does the same."
+source = "CPY-NEED-001"
+priority = "expected"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-009"
+group = "Copying"
+text = "When `--symbolic-link` is given, `copy` shall create symbolic links to the sources instead of copies."
+rationale = "cp does the same."
+source = "CPY-NEED-001"
+priority = "expected"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-010"
+group = "Copying"
+text = "When `--link` is given, `copy` shall create hard links to the source files instead of copies."
+rationale = "cp does the same."
+source = "CPY-NEED-001"
+priority = "expected"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-011"
+group = "Copying"
+text = "When `--dereference` is given, `copy` shall copy what a symbolic link leads to."
+rationale = "cp does the same."
+source = "CPY-NEED-001"
+priority = "expected"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-012"
+group = "Copying"
+text = "When `--no-dereference` is given, `copy` shall copy a symbolic link as a symbolic link with the same target."
+rationale = "cp does the same."
+source = "CPY-NEED-005"
+priority = "expected"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-013"
+group = "Copying"
+text = "When `--parents` is given, `copy` shall recreate the path of each source below the destination directory."
+rationale = "cp does the same."
+source = "CPY-NEED-001"
+priority = "expected"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-014"
+group = "Copying"
+text = "When a source is a named pipe and `--recursive` is not in effect, `copy` shall write the data that comes out of the pipe to the destination."
+rationale = "Shells hand over command output as a pipe."
+source = "CPY-NEED-001"
+priority = "expected"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-015"
+group = "Copying"
+text = "When `--attributes-only` is given, `copy` shall leave the data of an existing destination file unchanged."
+rationale = "The option exists to repair attributes."
+source = "CPY-NEED-005"
+priority = "expected"
+method = "Test"
+status = "verified"
+
+# Preserving attributes
+
+[[requirement]]
+id = "CPY-SRS-016"
+group = "Preserving attributes"
+text = "When `--preserve` includes `mode`, `copy` shall give the destination the permission bits of the source."
+rationale = "A script that loses its execute bit no longer runs."
+source = "CPY-NEED-005"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-017"
+group = "Preserving attributes"
+text = "When `--preserve` includes `timestamps`, `copy` shall give the destination the modification time of the source."
+rationale = "Backup and build tools compare times."
+source = "CPY-NEED-005"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-018"
+group = "Preserving attributes"
+text = "When `--preserve` includes `links`, `copy` shall make sources that are hard links to one file hard links to one file at the destination."
+rationale = "Separate copies take more space and stop changing together."
+source = "CPY-NEED-005"
+priority = "expected"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-019"
+group = "Preserving attributes"
+text = "When `--preserve` includes `xattr`, `copy` shall give the destination the extended attributes of the source."
+rationale = "Programs keep labels and origins there."
+source = "CPY-NEED-005"
+priority = "expected"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-020"
+group = "Preserving attributes"
+text = "When a source file has holes, `copy` shall leave holes in the destination."
+rationale = "A disk image can be many times larger than the space it takes."
+source = "CPY-NEED-006"
+priority = "expected"
+method = "Test"
+status = "verified"
+
+# Moving
+
+[[requirement]]
+id = "CPY-SRS-021"
+group = "Moving"
+text = "When the source and the destination are on one file system, `move` shall rename the source."
+rationale = "A rename is instant and cannot stop halfway."
+source = "CPY-NEED-001"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-022"
+group = "Moving"
+text = "When the source and the destination are on different file systems, `move` shall remove the source only after the copy is complete."
+rationale = "A crash in between leaves two copies and not none."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-023"
+group = "Moving"
+text = "When `move` cannot copy an item to another file system, it shall leave the source in place."
+rationale = "A socket or a device cannot be copied."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-024"
+group = "Moving"
+text = "When a path matches an `--exclude` pattern, `move` shall leave that path in the source."
+rationale = "The user asked not to touch it."
+source = "CPY-NEED-002"
+priority = "expected"
+method = "Test"
+status = "verified"
+
+# Asking before overwriting
+
+[[requirement]]
+id = "CPY-SRS-025"
+group = "Asking before overwriting"
+text = "When a file would be replaced, `--yes` is not given and standard input is not a terminal, `copy` and `move` shall exit with code 2 before they change anything."
+rationale = "A script that overwrites by accident is noticed too late."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-026"
+group = "Asking before overwriting"
+text = "When a file would be replaced and `--yes` is not given, `copy` and `move` shall ask at the terminal before they replace it."
+rationale = "The person at the keyboard can answer."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-027"
+group = "Asking before overwriting"
+text = "When the answer is anything other than `y` or `yes` in upper or lower case, `copy` and `move` shall keep the existing file."
+rationale = "Enter, a typing error and the end of input are not a yes."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-028"
+group = "Asking before overwriting"
+text = "When `--yes` is given without `--interactive` or `--no-clobber`, `copy` and `move` shall replace existing files without a question."
+rationale = "A script needs a way to say yes."
+source = "CPY-NEED-004"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-029"
+group = "Asking before overwriting"
+text = "When `--no-clobber` is given, `copy` and `move` shall keep every existing file without a question."
+rationale = "cp and mv do the same."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-030"
+group = "Asking before overwriting"
+text = "`copy` and `move` shall not take consent to replace a file from a configuration file."
+rationale = "A setting from last year is not consent for today."
+source = "CPY-NEED-008"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-031"
+group = "Asking before overwriting"
+text = "When a file appears at the destination after the questions are settled, `copy` shall keep that file and report a failure."
+rationale = "Nobody was asked about it."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-032"
+group = "Asking before overwriting"
+text = "When `AI_AGENT` or `AGENT` is set, or `CI` is true, `copy` and `move` shall not ask a question."
+rationale = "Nobody is there to answer."
+source = "CPY-NEED-004"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+# Keeping data safe
+
+[[requirement]]
+id = "CPY-SRS-033"
+group = "Keeping data safe"
+text = "When the source and the destination are the same file, `copy` shall leave the file unchanged and report a failure."
+rationale = "Opening a file for writing empties it."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-034"
+group = "Keeping data safe"
+text = "When `--backup` is given, `copy` and `move` shall keep each file that they replace under a backup name."
+rationale = "The user asked for a way back."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-035"
+group = "Keeping data safe"
+text = "When the backup name is the name of the source, `copy` shall change nothing and report a failure."
+rationale = "The backup would replace the file to copy."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-036"
+group = "Keeping data safe"
+text = "When a directory at the destination contains the source, `move` shall not remove that directory."
+rationale = "The source would go with it."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-037"
+group = "Keeping data safe"
+text = "`move` shall not replace a directory that is not empty."
+rationale = "mv does the same, and a question about one name does not cover a whole tree."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-038"
+group = "Keeping data safe"
+text = "`move` shall not replace a file that it moved earlier in the same run."
+rationale = "Two sources can have the same name."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-039"
+group = "Keeping data safe"
+text = "When one item fails, `copy` shall continue with the other items."
+rationale = "One unreadable file does not stop a backup."
+source = "CPY-NEED-006"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-040"
+group = "Keeping data safe"
+text = "When an item was not copied and no option asked to leave it out, `copy` shall exit with a code other than 0."
+rationale = "The exit code is all that a script looks at."
+source = "CPY-NEED-003"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-041"
+group = "Keeping data safe"
+text = "When SIGINT or SIGTERM arrives, `copy` shall stop and exit with 128 plus the number of the signal."
+rationale = "The user and the system have to be able to stop it."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+# Output
+
+[[requirement]]
+id = "CPY-SRS-042"
+group = "Output"
+text = "When `--json` is given, `copy` and `move` shall print one JSON document that is valid under the schema that `schema` prints."
+rationale = "A program can rely on a published shape."
+source = "CPY-NEED-004"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-043"
+group = "Output"
+text = "When `AI_AGENT` or `AGENT` is set, or `CI` is true, and no format is given, `copy` and `move` shall print JSON."
+rationale = "Agents read it without guessing."
+source = "CPY-NEED-004"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-044"
+group = "Output"
+text = "When standard output is a pipe and neither a format, an agent nor a CI job applies, `copy` and `move` shall print text."
+rationale = "Scripts read the output of cp -v as text."
+source = "CPY-NEED-004"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-045"
+group = "Output"
+text = "`copy` and `move` shall print messages, questions and progress to standard error only."
+rationale = "What a script reads from standard output is data."
+source = "CPY-NEED-004"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-046"
+group = "Output"
+text = "When a run fails, `copy` and `move` shall exit with the code that the manual gives for the kind of failure."
+rationale = "A script reacts to a missing file and to a denied permission in different ways."
+source = "CPY-NEED-004"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-047"
+group = "Output"
+text = "`copy` and `move` shall not suggest `--yes` in a hint."
+rationale = "An agent runs the hints that it reads."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-048"
+group = "Output"
+text = "When a file name holds control characters, `copy` and `move` shall print them escaped in text output."
+rationale = "A file name could forge a message or a question."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-049"
+group = "Output"
+text = "When `--print0` is given, `copy` and `move` shall print each destination path unchanged and ended by a NUL byte."
+rationale = "No other separator is safe for every name."
+source = "CPY-NEED-004"
+priority = "expected"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-050"
+group = "Output"
+text = "When `--dry-run` is given, `copy` and `move` shall not change any file."
+rationale = "The user looks before the leap."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-051"
+group = "Output"
+text = "When `--quiet` is given, `copy` and `move` shall print no message below the severity of an error."
+rationale = "A scheduled job reports only trouble."
+source = "CPY-NEED-004"
+priority = "expected"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-052"
+group = "Output"
+text = "`schema` shall describe every command and option of the program."
+rationale = "An agent learns the program from it."
+source = "CPY-NEED-004"
+priority = "expected"
+method = "Test"
+status = "verified"
+
+# Themes and accessibility
+
+[[requirement]]
+id = "CPY-SRS-053"
+group = "Themes and accessibility"
+text = "`copy` and `move` shall mark each message with its severity as a word."
+rationale = "Color alone does not reach everyone."
+source = "CPY-NEED-007"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-054"
+group = "Themes and accessibility"
+text = "When `NO_COLOR` is set and no option asks for color, `copy` and `move` shall print without color."
+rationale = "This is the convention for people who do not want color."
+source = "CPY-NEED-007"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-055"
+group = "Themes and accessibility"
+text = "When accessible mode is on, `copy` and `move` shall print words in place of arrows and drawn bars."
+rationale = "A speech synthesizer reads an arrow as \"greater than\"."
+source = "CPY-NEED-007"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-056"
+group = "Themes and accessibility"
+text = "When accessible mode is on, `copy` shall print a progress line only when the percentage has grown."
+rationale = "A screen reader reads every line aloud."
+source = "CPY-NEED-007"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-057"
+group = "Themes and accessibility"
+text = "When a theme name is unknown, `copy` and `move` shall continue with the next source of a theme and print a warning."
+rationale = "A typing error in a color setting does not stop a copy."
+source = "CPY-NEED-008"
+priority = "expected"
+method = "Test"
+status = "verified"
+
+# Configuration
+
+[[requirement]]
+id = "CPY-SRS-058"
+group = "Configuration"
+text = "`copy` shall apply settings in the order defaults, system file, user file, project file and command line, where a later one wins."
+rationale = "The setting closest to the task counts most."
+source = "CPY-NEED-008"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-059"
+group = "Configuration"
+text = "When a configuration file is invalid, `copy` shall exit with a code other than 0 before it changes anything."
+rationale = "A setting that is passed over silently misleads."
+source = "CPY-NEED-008"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-060"
+group = "Configuration"
+text = "When `--no-config` is given, `copy` shall read no configuration file."
+rationale = "A script behaves the same on every machine."
+source = "CPY-NEED-004"
+priority = "expected"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-061"
+group = "Configuration"
+text = "When it reads arguments, patterns or configuration text of any content, `copy` shall not crash."
+rationale = "This text comes from outside."
+source = "CPY-NEED-002"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+# Budgets
+
+[[requirement]]
+id = "CPY-SRS-062"
+group = "Budgets"
+text = "The stripped program file of `copy` and of `move` shall each take no more than 5 MiB."
+rationale = "They are installed on small systems too."
+source = "CPY-NEED-006"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-063"
+group = "Budgets"
+text = "`copy` shall copy a file of one byte within 10 ms, from the start of the process to its end, on the reference machine."
+rationale = "A script calls it many times."
+source = "CPY-NEED-006"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-064"
+group = "Budgets"
+text = "`copy` shall hold no more than 64 MiB of resident memory while it copies the reference tree."
+rationale = "The plan of a large tree is kept in memory."
+source = "CPY-NEED-006"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-065"
+group = "Budgets"
+text = "`copy` shall copy the reference tree within 1 s on the reference machine."
+rationale = "Small files are the slow case."
+source = "CPY-NEED-006"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-066"
+group = "Budgets"
+text = "`copy` shall copy the reference file within 1 s on the reference machine."
+rationale = "Large files are the other half of the work."
+source = "CPY-NEED-006"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-067"
+group = "Budgets"
+text = "`copy` shall make no more than 10,000 allocations while it copies a file of one byte."
+rationale = "Each allocation before the work starts can fail or take time."
+source = "CPY-NEED-006"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+# Maintenance
+
+[[requirement]]
+id = "CPY-SRS-068"
+group = "Maintenance"
+text = "The project shall record purpose, provenance, maintenance, security history, use of unsafe code, weight, alternatives and an exit plan for each direct dependency."
+rationale = "A dependency can be abandoned or taken over."
+source = "CPY-NEED-009"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-069"
+group = "Maintenance"
+text = "The project shall run its tests with arithmetic overflow checks on."
+rationale = "An overflow in a length or an offset damages data silently."
+source = "CPY-NEED-009"
+priority = "mandatory"
+method = "Test"
+status = "verified"
+
+[[requirement]]
+id = "CPY-SRS-070"
+group = "Maintenance"
+text = "The project shall name the evidence for each requirement in the source code."
+rationale = "A promise that nothing checks is not kept for long."
+source = "CPY-NEED-009"
+priority = "mandatory"
+method = "Test"
+status = "verified"

@@ -47,6 +47,7 @@ fn fixture() -> TempDir {
 
 #[test]
 fn a_file_is_never_overwritten_with_itself() {
+    // Verifies: CPY-SRS-033
     let cases: [[&str; 2]; 7] = [
         ["b", "b"],
         ["b", "link"],
@@ -71,6 +72,7 @@ fn a_file_is_never_overwritten_with_itself() {
 
 #[test]
 fn a_backup_never_overwrites_the_source() {
+    // Verifies: CPY-SRS-035
     for binary in ["copy", "move"] {
         let dir = TempDir::new().expect("temp dir");
         let path = dir.path();
@@ -88,6 +90,7 @@ fn a_backup_never_overwrites_the_source() {
 
 #[test]
 fn move_never_removes_a_directory_that_contains_the_source() {
+    // Verifies: CPY-SRS-036
     let dir = TempDir::new().expect("temp dir");
     let path = dir.path();
     fs::create_dir_all(path.join("x/a/a")).expect("mkdir");
@@ -100,6 +103,7 @@ fn move_never_removes_a_directory_that_contains_the_source() {
 
 #[test]
 fn move_does_not_replace_a_non_empty_directory() {
+    // Verifies: CPY-SRS-037
     let dir = TempDir::new().expect("temp dir");
     let path = dir.path();
     fs::create_dir_all(path.join("tree")).expect("mkdir");
@@ -116,6 +120,7 @@ fn move_does_not_replace_a_non_empty_directory() {
 
 #[test]
 fn move_keeps_a_socket_it_cannot_copy() {
+    // Verifies: CPY-SRS-023
     let dir = TempDir::new().expect("temp dir");
     let path = dir.path();
     fs::create_dir(path.join("tree")).expect("mkdir");
@@ -127,6 +132,7 @@ fn move_keeps_a_socket_it_cannot_copy() {
 
 #[test]
 fn move_does_not_overwrite_a_file_it_just_moved() {
+    // Verifies: CPY-SRS-038
     let dir = TempDir::new().expect("temp dir");
     let path = dir.path();
     for sub in ["x", "y", "d"] {
@@ -142,6 +148,7 @@ fn move_does_not_overwrite_a_file_it_just_moved() {
 
 #[test]
 fn a_recursive_copy_that_leaves_out_a_socket_fails() {
+    // Verifies: CPY-SRS-040
     let dir = TempDir::new().expect("temp dir");
     let path = dir.path();
     fs::create_dir(path.join("tree")).expect("mkdir");
@@ -150,4 +157,105 @@ fn a_recursive_copy_that_leaves_out_a_socket_fails() {
 
     assert!(!run("copy", path, &["-r", "tree", "out"]));
     assert_eq!(read(path, "out/tree/f"), "F", "the rest is still copied");
+}
+
+/// `d` leads through `s` to a directory, so moving `s` breaks it. The files
+/// after it were renamed onto `d` itself, each replacing the one before.
+#[test]
+fn move_stops_when_the_destination_is_no_longer_a_directory() {
+    // Verifies: CPY-SRS-038
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path();
+    fs::create_dir(path.join("e")).expect("mkdir");
+    symlink("e", path.join("s")).expect("symlink");
+    symlink("s", path.join("d")).expect("symlink");
+    fs::write(path.join("f"), "F").expect("write");
+    fs::write(path.join("g"), "G").expect("write");
+
+    assert!(!run("move", path, &["s", "f", "g", "d"]));
+    assert_eq!(read(path, "f"), "F");
+    assert_eq!(read(path, "g"), "G");
+}
+
+/// `-b` made no backup when something other than a regular file was copied.
+#[test]
+fn a_link_or_pipe_that_replaces_a_file_leaves_a_backup() {
+    // Verifies: CPY-SRS-034
+    for (options, source) in [
+        ("-b", "link"),
+        ("-rb", "pipe"),
+        ("-lb", "source"),
+        ("-bs=absolute", "source"),
+    ] {
+        let dir = TempDir::new().expect("temp dir");
+        let path = dir.path();
+        fs::write(path.join("source"), "NEW").expect("write");
+        symlink("source", path.join("link")).expect("symlink");
+        nix::unistd::mkfifo(&path.join("pipe"), nix::sys::stat::Mode::S_IRWXU).expect("mkfifo");
+        fs::write(path.join("d"), "OLD").expect("write");
+
+        let options = options.replace("-bs=", "-b -s=");
+        let mut args: Vec<&str> = options.split(' ').collect();
+        args.extend([source, "d"]);
+        assert!(run("copy", path, &args), "{args:?}");
+        assert_eq!(read(path, "d~"), "OLD", "{args:?}");
+    }
+}
+
+/// With `--preserve=links`, the second name of a file is made as a link.
+#[test]
+fn a_backup_does_not_take_a_directory_away() {
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path();
+    fs::create_dir_all(path.join("s")).expect("mkdir");
+    fs::write(path.join("s/x"), "X").expect("write");
+    fs::hard_link(path.join("s/x"), path.join("s/y")).expect("link");
+    for name in ["x", "y"] {
+        fs::create_dir_all(path.join("d/s").join(name)).expect("mkdir");
+        fs::write(path.join("d/s").join(name).join("z"), "Z").expect("write");
+    }
+
+    let mut command = cargo_bin_cmd!("copy");
+    command
+        .args(["-r", "-b", "-p=links", "s", "d"])
+        .env("HOME", "/nonexistent")
+        .env("XDG_CONFIG_HOME", "/nonexistent")
+        .current_dir(path)
+        .assert()
+        .failure();
+    assert_eq!(read(path, "d/s/x/z"), "Z");
+    assert_eq!(read(path, "d/s/y/z"), "Z");
+}
+
+/// All of these ended in success, with nothing or the wrong thing copied.
+#[test]
+fn success_means_that_the_copy_is_there() {
+    // Verifies: CPY-SRS-007, CPY-SRS-040
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path();
+    fs::create_dir(path.join("empty")).expect("mkdir");
+    fs::create_dir_all(path.join("d")).expect("mkdir");
+    fs::write(path.join("d/empty"), "a file in the way").expect("write");
+    assert!(!run("copy", path, &["-r", "empty", "d"]));
+    assert_eq!(read(path, "d/empty"), "a file in the way");
+
+    nix::unistd::mkfifo(&path.join("pipe"), nix::sys::stat::Mode::S_IRWXU).expect("mkfifo");
+    assert!(run("copy", path, &["-r", "-s=absolute", "pipe", "p"]));
+    assert!(is_link(path, "p"));
+
+    // Same size, and the wrong one is the newer.
+    fs::write(path.join("a"), "right").expect("write");
+    fs::write(path.join("b"), "wrong").expect("write");
+    assert!(run("copy", path, &["--resume", "a", "b"]));
+    assert_eq!(read(path, "b"), "right");
+
+    // The directory got the mode of the file, and could not be entered.
+    fs::create_dir(path.join("d/a")).expect("mkdir");
+    assert!(!run("copy", path, &["--attributes-only", "a", "d"]));
+    let mode = std::os::unix::fs::PermissionsExt::mode(
+        &fs::metadata(path.join("d/a"))
+            .expect("metadata")
+            .permissions(),
+    );
+    assert_eq!(mode & 0o700, 0o700);
 }

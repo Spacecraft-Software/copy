@@ -30,8 +30,12 @@ date.
 - Integration tests only: `cargo test --test intergration`
 - One test by name: `cargo test test_copy_single_file`
 - Release-build tests, with overflow checks on: `CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true cargo test --release`
+- Planner, overwrite or move code changed: also `cargo test --release --test exhaustive -- --ignored` (six minutes, every pair of options)
+- Fuzzing of the text parsers, for a minute: `RUSTC_BOOTSTRAP=1 cargo fuzz run -s none text -- -max_total_time=60`
+- Budgets, on a quiet machine: `cargo bench --bench budgets`
+- Manual: `nix-shell -p gnumake --run make`; it has to build without a warning. After changing `doc/requirements.toml`, `make requirements`
 - GNU suite: `cargo build --release && PATH=$PWD/target/release:$PATH tests/gnu/run.sh`
-- Dependency audit: `cargo audit`
+- Dependency audit: `cargo audit` and `cargo deny check`
 - Line endings, must print nothing: `git ls-files --eol | grep -E '^i/(crlf|mixed)'`
 - Lint: `cargo clippy --all-targets -- -D warnings`
 - Format check: `cargo fmt --check`
@@ -61,6 +65,20 @@ before handing work back.
 - `README.md` and `README_CRATES.md` must stay in sync for user-facing behavior, install instructions, licensing, and release references.
 - `move` (`src/bin/move.rs`, `src/core/move_op.rs`, `src/cli/move_args.rs`) is a thin second binary over the same library. It tries `std::fs::rename` first and falls back to `copy()` + source removal on `EXDEV` (cross-device) or when `--exclude` must leave part of a directory behind. The fallback stages the copy on the destination filesystem, verifies it, and renames it into place; never remove an existing target beforehand, and never delete the source unless the copy succeeded. `tests/data_loss.rs` holds every case that once destroyed data.
 
+- `tests/exhaustive.rs` runs the programs on every combination of source, destination, consent and option, and checks rules that hold for all. A new option belongs in its list. Fix the program and not the rule when it fails, unless the rule is wrong.
+
+## Requirements
+
+`doc/requirements.toml` holds what the programs promise. `tests/traceability.rs`
+fails when a requirement has no `// Verifies: CPY-SRS-NNN` in a test, or no
+`// Implements:` in `src`. New behavior that a user can rely on gets a new
+requirement with the next number. Numbers are never reused; a requirement that is
+dropped gets the status `withdrawn`. The ceilings of the budgets are not raised
+to make a slower program pass.
+
+A new dependency needs a record in `DEPENDENCIES.md`, written before it is added.
+Every `unsafe` block needs a `SAFETY` comment, which clippy checks.
+
 ## Forbidden Patterns
 
 - Do not ignore filesystem errors in production copy paths. Backup creation, destination removal, xattr preservation, and destination creation failures must propagate.
@@ -73,7 +91,7 @@ before handing work back.
 
 ## Environment Expectations
 
-- Rust stable with edition 2024 support; README documents Rust 1.85 or later.
+- Rust stable with edition 2024 support; the oldest supported version is 1.88 (`rust-version`).
 - `cargo`, `rustc`, `clippy`, and `rustfmt` are expected.
 - Use `rg` for search and `fd` for file discovery (per `spacecraft-cli-preference`).
 - `cargo test` is the baseline; `cargo nextest` is not required by this repo.
@@ -97,6 +115,7 @@ before handing work back.
 - Themes and accessible mode: `src/appearance/`, tested in `tests/appearance.rs`. The canonical theme file is `assets/steelbore.toml`, a copy from the `steelbore-color-palette` skill. After replacing it, update `table.rs` until its test passes; never write a color anywhere else
 - `schema`, `describe` and the examples in `--help`: `src/cli/introspect.rs`. A new command needs an entry in `FACTS`; a new output field belongs in its schema there
 - Tests of output, exit codes and schemas: `tests/cli_standard.rs`
+- The manual: `doc/copy.texi`; `doc/requirements.texi` is made from `doc/requirements.toml`
 - Integration tests: `tests/intergration.rs`
 - Standalone GNU compatibility scripts: `tests/gnu/`
 - Move binary, engine, and CLI: `src/bin/move.rs`, `src/core/move_op.rs`, `src/cli/move_args.rs`

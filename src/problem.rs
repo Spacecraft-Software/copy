@@ -4,6 +4,8 @@
 //! Errors as the user sees them: a stable code, an exit code and a command
 //! that helps.
 
+// Implements: CPY-SRS-046, CPY-SRS-047
+
 use crate::cli::invocation::{Invocation, quoted};
 use crate::error::{CliError, ConfigError, CopyError, PreserveError};
 use crate::report::path_values;

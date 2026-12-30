@@ -1,12 +1,22 @@
+// Implements: CPY-SRS-010, CPY-SRS-013, CPY-SRS-034
+
 use super::preprocess::{SymlinkKind, SymlinkTask};
 use super::progress_bar::{ProgressBarStyle, ProgressOptions};
 use crate::cli::args::{BackupMode, CopyOptions, FollowSymlink, ReflinkMode, SymlinkMode};
 use crate::config::schema::Config;
 use crate::error::{CopyError, CopyResult};
 use crate::report::{Action, Record, Reporter, Severity};
+use crate::utility::backup::{create_backup, generate_backup_path};
 use crate::utility::preprocess::{FifoTask, HardlinkTask};
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+use std::fs::File;
 use std::io;
+use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Refusal of a backup that would replace the file to copy.
+pub const BACKUP_IS_SOURCE: &str = "backing up the destination might destroy source; not copied";
 
 /// Refusal to replace a file by itself.
 pub const SAME_FILE: &str = "source and destination are the same file";
@@ -22,7 +32,18 @@ pub fn create_directories(
     for dir in &dirs {
         match std::fs::create_dir(&dir.destination) {
             Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                if !dir.destination.is_dir() {
+                    return Err(CopyError::path(
+                        &dir.destination,
+                        io::Error::new(
+                            io::ErrorKind::AlreadyExists,
+                            "a file is in the way of a directory",
+                        ),
+                    ));
+                }
+                continue;
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 std::fs::create_dir_all(&dir.destination)
                     .map_err(|e| CopyError::path(&dir.destination, e))?;
@@ -78,6 +99,45 @@ pub fn same_dir_entry(a: &Path, b: &Path) -> bool {
     matches!((key(a), key(b)), (Some(ka), Some(kb)) if ka == kb)
 }
 
+/// How often a wait for a pipe checks for Ctrl-C, in milliseconds.
+const ABORT_CHECK_MS: u16 = 100;
+
+/// Open a file to copy from. Tells also whether it is a pipe or a device, which
+/// has no size and no positions, and whose data may never come. Such a file is
+/// opened once it has data, so that the destination is left alone until then.
+///
+/// `size` is what the plan knows; only a file without a size can be a stream.
+pub fn open_source(path: &Path, size: u64, abort: &AtomicBool) -> CopyResult<(File, bool)> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut options = File::options();
+    options.read(true);
+    if size == 0 {
+        // Opening a pipe would otherwise wait for a writer, deaf to signals.
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let is_stream = size == 0 && !file.metadata()?.is_file();
+    if is_stream && !wait_for_data(&file, abort)? {
+        return Err(CopyError::interrupted());
+    }
+    Ok((file, is_stream))
+}
+
+/// Wait until `stream` has data or has ended. `false` means that the user asked
+/// to stop first.
+pub fn wait_for_data(stream: &File, abort: &AtomicBool) -> io::Result<bool> {
+    while !abort.load(Ordering::Relaxed) {
+        let mut waiting = [PollFd::new(stream.as_fd(), PollFlags::POLLIN)];
+        match poll(&mut waiting, PollTimeout::from(ABORT_CHECK_MS)) {
+            Ok(0) | Err(nix::errno::Errno::EINTR) => {}
+            Ok(_) => return Ok(true),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(false)
+}
+
 /// Create (or truncate) the destination like File::create, but with the
 /// source's permission bits so the kernel applies `mode & !umask`.
 #[cfg(unix)]
@@ -103,7 +163,11 @@ pub fn process_umask() -> u32 {
     use std::sync::OnceLock;
     static UMASK: OnceLock<u32> = OnceLock::new();
     *UMASK.get_or_init(|| {
+        // SAFETY: `umask` takes a plain number and cannot fail. It changes the
+        // whole process, so a file made by another thread right now would get
+        // too wide a mode; the first call is made before the copy threads start.
         let old = unsafe { libc::umask(0) };
+        // SAFETY: as above; this puts the old value back.
         unsafe { libc::umask(old) };
         old as u32
     })
@@ -147,7 +211,7 @@ pub(crate) fn is_inode_of(path: &Path, target: &Path) -> bool {
     same_file(path, target)
 }
 
-pub fn create_symlink(task: &SymlinkTask, options: &CopyOptions) -> io::Result<()> {
+pub fn create_symlink(task: &SymlinkTask, options: &CopyOptions) -> CopyResult<()> {
     // The destination is removed before the link is made, so it must be neither
     // the source's own directory entry nor the file the source resolves to
     // (`copy link target` would turn the target into a link to itself). A
@@ -155,7 +219,7 @@ pub fn create_symlink(task: &SymlinkTask, options: &CopyOptions) -> io::Result<(
     if same_dir_entry(&task.source, &task.destination)
         || is_inode_of(&task.destination, &task.source)
     {
-        return Err(io::Error::new(io::ErrorKind::AlreadyExists, SAME_FILE));
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, SAME_FILE).into());
     }
     if task.destination.is_symlink() || task.destination.try_exists().unwrap_or(false) {
         if options.attributes_only && !options.remove_destination {
@@ -163,10 +227,11 @@ pub fn create_symlink(task: &SymlinkTask, options: &CopyOptions) -> io::Result<(
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 format!("destination already exists: {:?}", task.destination),
-            ));
+            )
+            .into());
         }
         // Like GNU cp, an existing non-directory destination is replaced.
-        std::fs::remove_file(&task.destination)?;
+        clear_destination(&task.source, &task.destination, options)?;
     }
     let target = match task.kind {
         // `source` is the original symlink; reproduce its target verbatim.
@@ -214,14 +279,45 @@ pub fn create_symlink(task: &SymlinkTask, options: &CopyOptions) -> io::Result<(
     Ok(())
 }
 
+/// Take an existing destination away, to put a link or a pipe there. With
+/// `--backup` it is renamed instead of removed. A directory is never taken away.
+pub fn clear_destination(
+    source: &Path,
+    destination: &Path,
+    options: &CopyOptions,
+) -> CopyResult<()> {
+    if destination.symlink_metadata()?.is_dir() {
+        return Err(CopyError::path(
+            destination,
+            io::ErrorKind::IsADirectory.into(),
+        ));
+    }
+    match options.backup {
+        Some(mode) if mode != BackupMode::None => {
+            let backup = generate_backup_path(destination, mode)?;
+            if same_file(source, &backup) || same_dir_entry(source, &backup) {
+                return Err(CopyError::refused(
+                    source,
+                    destination,
+                    io::ErrorKind::AlreadyExists,
+                    BACKUP_IS_SOURCE,
+                ));
+            }
+            create_backup(destination, &backup)
+        }
+        _ => Ok(std::fs::remove_file(destination)?),
+    }
+}
+
 pub fn create_hardlink(task: &HardlinkTask, options: &CopyOptions) -> CopyResult<()> {
     if same_file(&task.source, &task.destination) {
         // `cp -l foo foo` is a no-op in GNU cp.
         return Ok(());
     }
     if task.destination.try_exists()? {
-        if options.force || options.remove_destination || options.resume {
-            std::fs::remove_file(&task.destination)?;
+        let backs_up = options.backup.is_some_and(|mode| mode != BackupMode::None);
+        if options.force || options.remove_destination || options.resume || backs_up {
+            clear_destination(&task.source, &task.destination, options)?;
         } else {
             return Err(CopyError::FileExists(task.destination.clone()));
         }
@@ -232,12 +328,14 @@ pub fn create_hardlink(task: &HardlinkTask, options: &CopyOptions) -> CopyResult
 
 /// Recreate a named pipe at the destination (recursive copies only, like GNU cp -R).
 #[cfg(unix)]
-pub fn create_fifo(task: &FifoTask) -> CopyResult<()> {
+pub fn create_fifo(task: &FifoTask, options: &CopyOptions) -> CopyResult<()> {
     if task.destination.symlink_metadata().is_ok() {
-        std::fs::remove_file(&task.destination)?;
+        clear_destination(&task.source, &task.destination, options)?;
     }
     let path = std::ffi::CString::new(task.destination.as_os_str().as_encoded_bytes())
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    // SAFETY: `path` is a NUL-terminated string that outlives the call, and
+    // `mkfifo` only reads it.
     if unsafe { libc::mkfifo(path.as_ptr(), task.mode as libc::mode_t) } != 0 {
         return Err(CopyError::Io(io::Error::last_os_error()));
     }
@@ -245,7 +343,7 @@ pub fn create_fifo(task: &FifoTask) -> CopyResult<()> {
 }
 
 #[cfg(not(unix))]
-pub fn create_fifo(task: &FifoTask) -> CopyResult<()> {
+pub fn create_fifo(task: &FifoTask, _options: &CopyOptions) -> CopyResult<()> {
     Err(CopyError::refused(
         &task.source,
         &task.destination,

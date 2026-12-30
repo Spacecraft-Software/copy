@@ -1,0 +1,528 @@
+@c SPDX-FileCopyrightText: 2026 Mohamed Hammad <Mohamed.Hammad@SpacecraftSoftware.org>
+@c SPDX-License-Identifier: CC-BY-SA-4.0
+@c Made from requirements.toml by `make requirements`. Do not edit.
+
+@node Needs
+@chapter Needs
+
+@cindex needs
+What the programs are for. Every requirement serves one of these needs.
+
+@table @asis
+@item CPY-NEED-001: Copy and move from a command line
+A person who knows cp and mv copies and moves files and directory trees from a terminal or a script, on Linux, with the option names they already use.
+
+@item CPY-NEED-002: Keep every file
+No run destroys data that the user did not agree to lose. This holds when the user makes a mistake, when the disk fills up, and when the run is stopped halfway. The maintainer does not trade this for speed.
+
+@item CPY-NEED-003: Know what happened
+The user can tell from the output and the exit code whether every item arrived, and which did not.
+
+@item CPY-NEED-004: Run without a person
+A script, a CI job or a coding agent runs the programs, reads the result without guessing, and is never left waiting at a question.
+
+@item CPY-NEED-005: Keep what belongs to a file
+Permissions, times, links and extended attributes survive a copy when the user asks for them.
+
+@item CPY-NEED-006: Finish large jobs
+Trees of many files and files of many gigabytes are copied in a time and with an amount of memory that is known beforehand, and an interrupted job can be continued.
+
+@item CPY-NEED-007: Read the output in any form
+A person who uses a screen reader, or who does not see colors, gets the same information as everyone else.
+
+@item CPY-NEED-008: Set defaults once
+A user, a project or a system administrator writes down defaults, and none of them can switch off a safeguard.
+
+@item CPY-NEED-009: Keep the programs maintainable
+One maintainer, or somebody who takes over, can see what the programs promise, what proves it, and what they are built from.
+
+@end table
+
+@node Requirements
+@chapter Requirements
+
+@cindex requirements
+What the programs do. @emph{Shall} marks an obligation. Each requirement names the
+need it serves, and the source code names its evidence. The status
+@emph{verified} means that this evidence exists and passes.
+
+@unnumberedsec Copying
+
+@table @asis
+@item CPY-SRS-001
+When the destination does not exist, @code{copy} shall create it with the content of the source file.
+
+@emph{Why:} This is what the program is for.
+@*CPY-NEED-001, mandatory, test, verified.
+
+@item CPY-SRS-002
+When the destination is an existing directory, @code{copy} shall place each source inside it under the name of the source.
+
+@emph{Why:} cp does the same, and users rely on it.
+@*CPY-NEED-001, mandatory, test, verified.
+
+@item CPY-SRS-003
+When @code{--target-directory} is given, @code{copy} and @code{move} shall place every source inside that directory.
+
+@emph{Why:} Commands such as xargs append the sources at the end.
+@*CPY-NEED-001, mandatory, test, verified.
+
+@item CPY-SRS-004
+When a source is a directory and @code{--recursive} is not in effect, @code{copy} shall exit with code 2 before it changes anything.
+
+@emph{Why:} A directory that is left out silently looks like a finished copy.
+@*CPY-NEED-003, mandatory, test, verified.
+
+@item CPY-SRS-005
+When @code{--recursive} is given, @code{copy} shall reproduce every directory and file below a source directory.
+
+@emph{Why:} Trees are the most common large job.
+@*CPY-NEED-001, mandatory, test, verified.
+
+@item CPY-SRS-006
+When a path matches an @code{--exclude} pattern, @code{copy} shall leave that path out.
+
+@emph{Why:} Build output and caches do not belong in a copy.
+@*CPY-NEED-001, expected, test, verified.
+
+@item CPY-SRS-007
+When @code{--resume} is given, @code{copy} shall skip a destination file only if its content equals that of the source.
+
+@emph{Why:} A file of the right size can still hold the wrong data.
+@*CPY-NEED-006, mandatory, test, verified.
+
+@item CPY-SRS-008
+When @code{--update} is given, @code{copy} shall skip a source that is not newer than its destination.
+
+@emph{Why:} cp does the same.
+@*CPY-NEED-001, expected, test, verified.
+
+@item CPY-SRS-009
+When @code{--symbolic-link} is given, @code{copy} shall create symbolic links to the sources instead of copies.
+
+@emph{Why:} cp does the same.
+@*CPY-NEED-001, expected, test, verified.
+
+@item CPY-SRS-010
+When @code{--link} is given, @code{copy} shall create hard links to the source files instead of copies.
+
+@emph{Why:} cp does the same.
+@*CPY-NEED-001, expected, test, verified.
+
+@item CPY-SRS-011
+When @code{--dereference} is given, @code{copy} shall copy what a symbolic link leads to.
+
+@emph{Why:} cp does the same.
+@*CPY-NEED-001, expected, test, verified.
+
+@item CPY-SRS-012
+When @code{--no-dereference} is given, @code{copy} shall copy a symbolic link as a symbolic link with the same target.
+
+@emph{Why:} cp does the same.
+@*CPY-NEED-005, expected, test, verified.
+
+@item CPY-SRS-013
+When @code{--parents} is given, @code{copy} shall recreate the path of each source below the destination directory.
+
+@emph{Why:} cp does the same.
+@*CPY-NEED-001, expected, test, verified.
+
+@item CPY-SRS-014
+When a source is a named pipe and @code{--recursive} is not in effect, @code{copy} shall write the data that comes out of the pipe to the destination.
+
+@emph{Why:} Shells hand over command output as a pipe.
+@*CPY-NEED-001, expected, test, verified.
+
+@item CPY-SRS-015
+When @code{--attributes-only} is given, @code{copy} shall leave the data of an existing destination file unchanged.
+
+@emph{Why:} The option exists to repair attributes.
+@*CPY-NEED-005, expected, test, verified.
+
+@end table
+
+@unnumberedsec Preserving attributes
+
+@table @asis
+@item CPY-SRS-016
+When @code{--preserve} includes @code{mode}, @code{copy} shall give the destination the permission bits of the source.
+
+@emph{Why:} A script that loses its execute bit no longer runs.
+@*CPY-NEED-005, mandatory, test, verified.
+
+@item CPY-SRS-017
+When @code{--preserve} includes @code{timestamps}, @code{copy} shall give the destination the modification time of the source.
+
+@emph{Why:} Backup and build tools compare times.
+@*CPY-NEED-005, mandatory, test, verified.
+
+@item CPY-SRS-018
+When @code{--preserve} includes @code{links}, @code{copy} shall make sources that are hard links to one file hard links to one file at the destination.
+
+@emph{Why:} Separate copies take more space and stop changing together.
+@*CPY-NEED-005, expected, test, verified.
+
+@item CPY-SRS-019
+When @code{--preserve} includes @code{xattr}, @code{copy} shall give the destination the extended attributes of the source.
+
+@emph{Why:} Programs keep labels and origins there.
+@*CPY-NEED-005, expected, test, verified.
+
+@item CPY-SRS-020
+When a source file has holes, @code{copy} shall leave holes in the destination.
+
+@emph{Why:} A disk image can be many times larger than the space it takes.
+@*CPY-NEED-006, expected, test, verified.
+
+@end table
+
+@unnumberedsec Moving
+
+@table @asis
+@item CPY-SRS-021
+When the source and the destination are on one file system, @code{move} shall rename the source.
+
+@emph{Why:} A rename is instant and cannot stop halfway.
+@*CPY-NEED-001, mandatory, test, verified.
+
+@item CPY-SRS-022
+When the source and the destination are on different file systems, @code{move} shall remove the source only after the copy is complete.
+
+@emph{Why:} A crash in between leaves two copies and not none.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-023
+When @code{move} cannot copy an item to another file system, it shall leave the source in place.
+
+@emph{Why:} A socket or a device cannot be copied.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-024
+When a path matches an @code{--exclude} pattern, @code{move} shall leave that path in the source.
+
+@emph{Why:} The user asked not to touch it.
+@*CPY-NEED-002, expected, test, verified.
+
+@end table
+
+@unnumberedsec Asking before overwriting
+
+@table @asis
+@item CPY-SRS-025
+When a file would be replaced, @code{--yes} is not given and standard input is not a terminal, @code{copy} and @code{move} shall exit with code 2 before they change anything.
+
+@emph{Why:} A script that overwrites by accident is noticed too late.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-026
+When a file would be replaced and @code{--yes} is not given, @code{copy} and @code{move} shall ask at the terminal before they replace it.
+
+@emph{Why:} The person at the keyboard can answer.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-027
+When the answer is anything other than @code{y} or @code{yes} in upper or lower case, @code{copy} and @code{move} shall keep the existing file.
+
+@emph{Why:} Enter, a typing error and the end of input are not a yes.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-028
+When @code{--yes} is given without @code{--interactive} or @code{--no-clobber}, @code{copy} and @code{move} shall replace existing files without a question.
+
+@emph{Why:} A script needs a way to say yes.
+@*CPY-NEED-004, mandatory, test, verified.
+
+@item CPY-SRS-029
+When @code{--no-clobber} is given, @code{copy} and @code{move} shall keep every existing file without a question.
+
+@emph{Why:} cp and mv do the same.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-030
+@code{copy} and @code{move} shall not take consent to replace a file from a configuration file.
+
+@emph{Why:} A setting from last year is not consent for today.
+@*CPY-NEED-008, mandatory, test, verified.
+
+@item CPY-SRS-031
+When a file appears at the destination after the questions are settled, @code{copy} shall keep that file and report a failure.
+
+@emph{Why:} Nobody was asked about it.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-032
+When @code{AI_AGENT} or @code{AGENT} is set, or @code{CI} is true, @code{copy} and @code{move} shall not ask a question.
+
+@emph{Why:} Nobody is there to answer.
+@*CPY-NEED-004, mandatory, test, verified.
+
+@end table
+
+@unnumberedsec Keeping data safe
+
+@table @asis
+@item CPY-SRS-033
+When the source and the destination are the same file, @code{copy} shall leave the file unchanged and report a failure.
+
+@emph{Why:} Opening a file for writing empties it.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-034
+When @code{--backup} is given, @code{copy} and @code{move} shall keep each file that they replace under a backup name.
+
+@emph{Why:} The user asked for a way back.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-035
+When the backup name is the name of the source, @code{copy} shall change nothing and report a failure.
+
+@emph{Why:} The backup would replace the file to copy.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-036
+When a directory at the destination contains the source, @code{move} shall not remove that directory.
+
+@emph{Why:} The source would go with it.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-037
+@code{move} shall not replace a directory that is not empty.
+
+@emph{Why:} mv does the same, and a question about one name does not cover a whole tree.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-038
+@code{move} shall not replace a file that it moved earlier in the same run.
+
+@emph{Why:} Two sources can have the same name.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-039
+When one item fails, @code{copy} shall continue with the other items.
+
+@emph{Why:} One unreadable file does not stop a backup.
+@*CPY-NEED-006, mandatory, test, verified.
+
+@item CPY-SRS-040
+When an item was not copied and no option asked to leave it out, @code{copy} shall exit with a code other than 0.
+
+@emph{Why:} The exit code is all that a script looks at.
+@*CPY-NEED-003, mandatory, test, verified.
+
+@item CPY-SRS-041
+When SIGINT or SIGTERM arrives, @code{copy} shall stop and exit with 128 plus the number of the signal.
+
+@emph{Why:} The user and the system have to be able to stop it.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@end table
+
+@unnumberedsec Output
+
+@table @asis
+@item CPY-SRS-042
+When @code{--json} is given, @code{copy} and @code{move} shall print one JSON document that is valid under the schema that @code{schema} prints.
+
+@emph{Why:} A program can rely on a published shape.
+@*CPY-NEED-004, mandatory, test, verified.
+
+@item CPY-SRS-043
+When @code{AI_AGENT} or @code{AGENT} is set, or @code{CI} is true, and no format is given, @code{copy} and @code{move} shall print JSON.
+
+@emph{Why:} Agents read it without guessing.
+@*CPY-NEED-004, mandatory, test, verified.
+
+@item CPY-SRS-044
+When standard output is a pipe and neither a format, an agent nor a CI job applies, @code{copy} and @code{move} shall print text.
+
+@emph{Why:} Scripts read the output of cp -v as text.
+@*CPY-NEED-004, mandatory, test, verified.
+
+@item CPY-SRS-045
+@code{copy} and @code{move} shall print messages, questions and progress to standard error only.
+
+@emph{Why:} What a script reads from standard output is data.
+@*CPY-NEED-004, mandatory, test, verified.
+
+@item CPY-SRS-046
+When a run fails, @code{copy} and @code{move} shall exit with the code that the manual gives for the kind of failure.
+
+@emph{Why:} A script reacts to a missing file and to a denied permission in different ways.
+@*CPY-NEED-004, mandatory, test, verified.
+
+@item CPY-SRS-047
+@code{copy} and @code{move} shall not suggest @code{--yes} in a hint.
+
+@emph{Why:} An agent runs the hints that it reads.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-048
+When a file name holds control characters, @code{copy} and @code{move} shall print them escaped in text output.
+
+@emph{Why:} A file name could forge a message or a question.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-049
+When @code{--print0} is given, @code{copy} and @code{move} shall print each destination path unchanged and ended by a NUL byte.
+
+@emph{Why:} No other separator is safe for every name.
+@*CPY-NEED-004, expected, test, verified.
+
+@item CPY-SRS-050
+When @code{--dry-run} is given, @code{copy} and @code{move} shall not change any file.
+
+@emph{Why:} The user looks before the leap.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@item CPY-SRS-051
+When @code{--quiet} is given, @code{copy} and @code{move} shall print no message below the severity of an error.
+
+@emph{Why:} A scheduled job reports only trouble.
+@*CPY-NEED-004, expected, test, verified.
+
+@item CPY-SRS-052
+@code{schema} shall describe every command and option of the program.
+
+@emph{Why:} An agent learns the program from it.
+@*CPY-NEED-004, expected, test, verified.
+
+@end table
+
+@unnumberedsec Themes and accessibility
+
+@table @asis
+@item CPY-SRS-053
+@code{copy} and @code{move} shall mark each message with its severity as a word.
+
+@emph{Why:} Color alone does not reach everyone.
+@*CPY-NEED-007, mandatory, test, verified.
+
+@item CPY-SRS-054
+When @code{NO_COLOR} is set and no option asks for color, @code{copy} and @code{move} shall print without color.
+
+@emph{Why:} This is the convention for people who do not want color.
+@*CPY-NEED-007, mandatory, test, verified.
+
+@item CPY-SRS-055
+When accessible mode is on, @code{copy} and @code{move} shall print words in place of arrows and drawn bars.
+
+@emph{Why:} A speech synthesizer reads an arrow as "greater than".
+@*CPY-NEED-007, mandatory, test, verified.
+
+@item CPY-SRS-056
+When accessible mode is on, @code{copy} shall print a progress line only when the percentage has grown.
+
+@emph{Why:} A screen reader reads every line aloud.
+@*CPY-NEED-007, mandatory, test, verified.
+
+@item CPY-SRS-057
+When a theme name is unknown, @code{copy} and @code{move} shall continue with the next source of a theme and print a warning.
+
+@emph{Why:} A typing error in a color setting does not stop a copy.
+@*CPY-NEED-008, expected, test, verified.
+
+@end table
+
+@unnumberedsec Configuration
+
+@table @asis
+@item CPY-SRS-058
+@code{copy} shall apply settings in the order defaults, system file, user file, project file and command line, where a later one wins.
+
+@emph{Why:} The setting closest to the task counts most.
+@*CPY-NEED-008, mandatory, test, verified.
+
+@item CPY-SRS-059
+When a configuration file is invalid, @code{copy} shall exit with a code other than 0 before it changes anything.
+
+@emph{Why:} A setting that is passed over silently misleads.
+@*CPY-NEED-008, mandatory, test, verified.
+
+@item CPY-SRS-060
+When @code{--no-config} is given, @code{copy} shall read no configuration file.
+
+@emph{Why:} A script behaves the same on every machine.
+@*CPY-NEED-004, expected, test, verified.
+
+@item CPY-SRS-061
+When it reads arguments, patterns or configuration text of any content, @code{copy} shall not crash.
+
+@emph{Why:} This text comes from outside.
+@*CPY-NEED-002, mandatory, test, verified.
+
+@end table
+
+@unnumberedsec Budgets
+
+Declared on 2026-12-30, before the first measurement.
+
+@table @asis
+@item Reference machine
+Intel Core i7-8665U (4 cores, 8 threads), 30 GB of memory, NixOS with Linux 7.3.
+@item Reference tree
+10,000 files of 4 KiB in 100 directories, in a tmpfs, with the default number of parallel operations.
+@item Reference file
+one file of 1 GiB in a tmpfs.
+@end table
+
+@table @asis
+@item CPY-SRS-062
+The stripped program file of @code{copy} and of @code{move} shall each take no more than 5 MiB.
+
+@emph{Why:} They are installed on small systems too.
+@*CPY-NEED-006, mandatory, test, verified.
+
+@item CPY-SRS-063
+@code{copy} shall copy a file of one byte within 10 ms, from the start of the process to its end, on the reference machine.
+
+@emph{Why:} A script calls it many times.
+@*CPY-NEED-006, mandatory, test, verified.
+
+@item CPY-SRS-064
+@code{copy} shall hold no more than 64 MiB of resident memory while it copies the reference tree.
+
+@emph{Why:} The plan of a large tree is kept in memory.
+@*CPY-NEED-006, mandatory, test, verified.
+
+@item CPY-SRS-065
+@code{copy} shall copy the reference tree within 1 s on the reference machine.
+
+@emph{Why:} Small files are the slow case.
+@*CPY-NEED-006, mandatory, test, verified.
+
+@item CPY-SRS-066
+@code{copy} shall copy the reference file within 1 s on the reference machine.
+
+@emph{Why:} Large files are the other half of the work.
+@*CPY-NEED-006, mandatory, test, verified.
+
+@item CPY-SRS-067
+@code{copy} shall make no more than 10,000 allocations while it copies a file of one byte.
+
+@emph{Why:} Each allocation before the work starts can fail or take time.
+@*CPY-NEED-006, mandatory, test, verified.
+
+@end table
+
+@unnumberedsec Maintenance
+
+@table @asis
+@item CPY-SRS-068
+The project shall record purpose, provenance, maintenance, security history, use of unsafe code, weight, alternatives and an exit plan for each direct dependency.
+
+@emph{Why:} A dependency can be abandoned or taken over.
+@*CPY-NEED-009, mandatory, test, verified.
+
+@item CPY-SRS-069
+The project shall run its tests with arithmetic overflow checks on.
+
+@emph{Why:} An overflow in a length or an offset damages data silently.
+@*CPY-NEED-009, mandatory, test, verified.
+
+@item CPY-SRS-070
+The project shall name the evidence for each requirement in the source code.
+
+@emph{Why:} A promise that nothing checks is not kept for long.
+@*CPY-NEED-009, mandatory, test, verified.
+
+@end table

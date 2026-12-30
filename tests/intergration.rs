@@ -28,6 +28,7 @@ fn copy() -> Command {
 
 #[test]
 fn test_copy_single_file() {
+    // Verifies: CPY-SRS-001
     let temp = assert_fs::TempDir::new().unwrap();
     let source = temp.child("source.txt");
     let dest = temp.child("dest.txt");
@@ -63,6 +64,7 @@ fn test_copy_single_file_to_directory() {
 
 #[test]
 fn test_copy_multiple_files_traditional() {
+    // Verifies: CPY-SRS-002
     let temp = assert_fs::TempDir::new().unwrap();
     let file1 = temp.child("file1.txt");
     let file2 = temp.child("file2.txt");
@@ -85,6 +87,7 @@ fn test_copy_multiple_files_traditional() {
 
 #[test]
 fn test_copy_with_target_directory_flag() {
+    // Verifies: CPY-SRS-003
     let temp = assert_fs::TempDir::new().unwrap();
     let file1 = temp.child("file1.txt");
     let file2 = temp.child("file2.txt");
@@ -152,6 +155,7 @@ fn test_verbose_prints_each_copied_file() {
 
 #[test]
 fn test_update_skips_newer_destination() {
+    // Verifies: CPY-SRS-008
     let temp = assert_fs::TempDir::new().unwrap();
     let source = temp.child("source.txt");
     let dest = temp.child("dest.txt");
@@ -406,6 +410,7 @@ fn test_copy_large_file() {
 #[test]
 #[cfg(unix)]
 fn test_symlink_mode_auto_relative() {
+    // Verifies: CPY-SRS-009
     let temp = assert_fs::TempDir::new().unwrap();
     let source = temp.child("source.txt");
     let dest_dir = temp.child("dest");
@@ -433,6 +438,7 @@ fn test_symlink_mode_auto_relative() {
 #[test]
 #[cfg(unix)]
 fn test_symlink_mode_absolute() {
+    // Verifies: CPY-SRS-009
     let temp = assert_fs::TempDir::new().unwrap();
     let source = temp.child("source.txt");
     let dest_dir = temp.child("dest");
@@ -492,6 +498,7 @@ fn test_symlink_directory_recursive() {
 #[test]
 #[cfg(unix)]
 fn test_preserve_existing_symlink() {
+    // Verifies: CPY-SRS-012
     use std::os::unix::fs::symlink;
 
     let temp = assert_fs::TempDir::new().unwrap();
@@ -545,6 +552,7 @@ fn test_hardlink_single_file() {
 #[test]
 #[cfg(unix)]
 fn test_hardlink_multiple_files() {
+    // Verifies: CPY-SRS-010
     let temp = assert_fs::TempDir::new().unwrap();
     let file1 = temp.child("file1.txt");
     let file2 = temp.child("file2.txt");
@@ -571,6 +579,7 @@ fn test_hardlink_multiple_files() {
 
 #[test]
 fn test_backup_simple() {
+    // Verifies: CPY-SRS-034
     let temp = assert_fs::TempDir::new().unwrap();
     let source = temp.child("source.txt");
     let dest = temp.child("dest.txt");
@@ -663,6 +672,7 @@ fn test_backup_existing_mode() {
 #[test]
 #[cfg(unix)]
 fn test_preserve_mode() {
+    // Verifies: CPY-SRS-016
     let temp = assert_fs::TempDir::new().unwrap();
     let source = temp.child("source.txt");
     let dest = temp.child("dest.txt");
@@ -686,6 +696,7 @@ fn test_preserve_mode() {
 
 #[test]
 fn test_preserve_timestamps() {
+    // Verifies: CPY-SRS-017
     let temp = assert_fs::TempDir::new().unwrap();
     let source = temp.child("source.txt");
     let dest = temp.child("dest.txt");
@@ -715,6 +726,7 @@ fn test_preserve_timestamps() {
 
 #[test]
 fn test_attributes_only() {
+    // Verifies: CPY-SRS-015
     let temp = assert_fs::TempDir::new().unwrap();
     let source = temp.child("source.txt");
     let dest = temp.child("dest.txt");
@@ -762,6 +774,7 @@ fn test_exclude_basename() {
 }
 #[test]
 fn test_exclude_glob_pattern() {
+    // Verifies: CPY-SRS-006
     let temp = assert_fs::TempDir::new().unwrap();
     let source_dir = temp.child("source");
     let dest_dir = temp.child("dest");
@@ -814,6 +827,7 @@ fn test_exclude_multiple_patterns() {
 
 #[test]
 fn test_exclude_relative_path() {
+    // Verifies: CPY-SRS-006
     let temp = assert_fs::TempDir::new().unwrap();
     let source_dir = temp.child("source");
     let dest_dir = temp.child("dest");
@@ -846,6 +860,7 @@ fn test_exclude_relative_path() {
 
 #[test]
 fn test_parents_flag() {
+    // Verifies: CPY-SRS-013
     let temp = assert_fs::TempDir::new().unwrap();
     let source_dir = temp.child("a/b/c");
     let dest_dir = temp.child("dest");
@@ -868,6 +883,7 @@ fn test_parents_flag() {
 
 #[test]
 fn test_parents_multiple_files_absolute() {
+    // Verifies: CPY-SRS-013
     let temp = assert_fs::TempDir::new().unwrap();
     let dest_dir = temp.child("dest");
     dest_dir.create_dir_all().unwrap();
@@ -927,6 +943,7 @@ fn test_dereference_command_line() {
 #[test]
 #[cfg(unix)]
 fn test_dereference_always() {
+    // Verifies: CPY-SRS-011
     let temp = assert_fs::TempDir::new().unwrap();
     let actual = temp.child("actual.txt");
     actual.write_str("content").unwrap();
@@ -1080,6 +1097,7 @@ fn test_copy_special_characters_in_filename() {
 
 #[test]
 fn test_copy_nested_directories() {
+    // Verifies: CPY-SRS-005
     let temp = assert_fs::TempDir::new().unwrap();
     let source_dir = temp.child("a/b/c/d/e");
     let dest_dir = temp.child("dest");
@@ -1194,6 +1212,7 @@ fn test_config_path() {
 
 #[test]
 fn test_no_config_flag() {
+    // Verifies: CPY-SRS-060
     let temp = assert_fs::TempDir::new().unwrap();
     let config_dir = user_config_dir(temp.path());
     fs::create_dir_all(&config_dir).unwrap();
@@ -1235,6 +1254,7 @@ force = true
 
 #[test]
 fn test_resume_skips_identical_files() {
+    // Verifies: CPY-SRS-007
     let temp = assert_fs::TempDir::new().unwrap();
     let source_dir = temp.child("source");
     let dest_dir = temp.child("dest");
@@ -1552,6 +1572,7 @@ fn test_copy_unicode_filenames() {
 
 #[test]
 fn test_copy_empty_directory() {
+    // Verifies: CPY-SRS-005
     let temp = assert_fs::TempDir::new().unwrap();
     let source_dir = temp.child("empty_source");
     let dest_dir = temp.child("dest");
@@ -1594,6 +1615,7 @@ fn test_backup_failure_is_reported() {
 
 #[test]
 fn test_config_layers_are_merged() {
+    // Verifies: CPY-SRS-058
     let temp = assert_fs::TempDir::new().unwrap();
     let config_dir = temp.path().join(".config/copy");
     fs::create_dir_all(&config_dir).unwrap();
@@ -1635,6 +1657,7 @@ parallel = 2
 
 #[test]
 fn test_invalid_config_returns_error() {
+    // Verifies: CPY-SRS-059
     let temp = assert_fs::TempDir::new().unwrap();
     let config = temp.child("bad.toml");
     let source = temp.child("source.txt");

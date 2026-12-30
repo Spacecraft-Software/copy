@@ -1,3 +1,6 @@
+// Implements: CPY-SRS-001, CPY-SRS-005, CPY-SRS-015, CPY-SRS-018, CPY-SRS-033
+// Implements: CPY-SRS-035, CPY-SRS-039, CPY-SRS-041
+
 use crate::cli::args::{BackupMode, CopyOptions, FollowSymlink};
 #[cfg(target_os = "linux")]
 use crate::core::fast_copy::{FastCopy, fast_copy};
@@ -6,8 +9,9 @@ use crate::error::{CopyError, CopyResult};
 use crate::report::{Action, Record, Reporter, Severity, printable};
 use crate::utility::backup::{create_backup, generate_backup_path};
 use crate::utility::helper::{
-    SAME_FILE, create_directories, create_fifo, create_hardlink, create_symlink,
-    discard_incomplete, process_umask, same_dir_entry, same_file, truncate_filename,
+    BACKUP_IS_SOURCE, SAME_FILE, clear_destination, create_directories, create_fifo,
+    create_hardlink, create_symlink, discard_incomplete, process_umask, same_dir_entry, same_file,
+    truncate_filename, wait_for_data,
 };
 use crate::utility::overwrite::{Action as Effect, Settled, announce, occupied, settle};
 use crate::utility::preprocess::{
@@ -234,9 +238,8 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
                 Effect::Symlink,
                 options,
             )?;
-            create_symlink(symlink_task, options).map_err(|e| {
-                CopyError::from(e).at(&symlink_task.source, &symlink_task.destination)
-            })?;
+            create_symlink(symlink_task, options)
+                .map_err(|e| e.at(&symlink_task.source, &symlink_task.destination))?;
             report(
                 options,
                 Action::Symlink,
@@ -261,7 +264,8 @@ fn run_plan(mut plan: CopyPlan, options: &CopyOptions) -> CopyResult<()> {
                 Effect::Fifo,
                 options,
             )?;
-            create_fifo(fifo_task).map_err(|e| e.at(&fifo_task.source, &fifo_task.destination))?;
+            create_fifo(fifo_task, options)
+                .map_err(|e| e.at(&fifo_task.source, &fifo_task.destination))?;
             report(
                 options,
                 Action::CreateFifo,
@@ -447,6 +451,15 @@ fn copy_core(
     options: &CopyOptions,
 ) -> CopyResult<bool> {
     if options.attributes_only {
+        if std::fs::metadata(destination).is_ok_and(|found| found.is_dir()) {
+            // Without this, the directory would get the mode of the file.
+            return Err(CopyError::refused(
+                source,
+                destination,
+                io::ErrorKind::IsADirectory,
+                "cannot overwrite a directory with a file",
+            ));
+        }
         let overwrites = settled.guard(source, destination, Effect::Write, options)?;
         if std::fs::symlink_metadata(destination).is_err() {
             // GNU cp creates an empty destination to carry the attributes.
@@ -496,7 +509,7 @@ fn copy_core(
                 source,
                 destination,
                 io::ErrorKind::AlreadyExists,
-                "backing up the destination might destroy source; not copied",
+                BACKUP_IS_SOURCE,
             ));
         }
         create_backup(destination, &backup_path)?;
@@ -577,7 +590,7 @@ fn copy_core(
     let create_mode = file_mode | 0o200;
 
     #[cfg(target_os = "linux")]
-    let (mut src_file, dest_file) = {
+    let (mut src_file, dest_file, is_stream) = {
         if options.abort.load(Ordering::Relaxed) {
             return Err(CopyError::interrupted());
         }
@@ -597,15 +610,15 @@ fn copy_core(
                 finish_file(source, destination, file_mode, options)?;
                 return Ok(overwrites);
             }
-            FastCopy::Fallback(src_file, dest_file) => (src_file, dest_file),
+            FastCopy::Fallback(src_file, dest_file, is_stream) => (src_file, dest_file, is_stream),
         }
     };
 
     #[cfg(not(target_os = "linux"))]
-    let (mut src_file, dest_file) = {
-        use crate::utility::helper::create_with_mode;
+    let (mut src_file, dest_file, is_stream) = {
+        use crate::utility::helper::{create_with_mode, open_source};
         let _ = maybe_sparse; // only the Linux fast path can preserve holes
-        let src_file = std::fs::File::open(source)?;
+        let (src_file, is_stream) = open_source(source, file_size, &options.abort)?;
         let dest_file = match create_with_mode(destination, create_mode) {
             Ok(file) => file,
             Err(_e) if options.force => {
@@ -614,7 +627,7 @@ fn copy_core(
             }
             Err(e) => return Err(CopyError::Io(e)),
         };
-        (src_file, dest_file)
+        (src_file, dest_file, is_stream)
     };
 
     let buffer_size: usize = if file_size < 1024 * 1024 {
@@ -642,7 +655,9 @@ fn copy_core(
     let mut accumulated_bytes = 0u64;
 
     loop {
-        if options.abort.load(Ordering::Relaxed) {
+        if options.abort.load(Ordering::Relaxed)
+            || is_stream && !wait_for_data(&src_file, &options.abort)?
+        {
             dest_file.flush()?;
             drop(dest_file);
             return Err(discard_incomplete(destination, &options.reporter));
@@ -714,7 +729,8 @@ fn create_preserved_links(
     for task in &plan.preserved_links {
         let overwrites = settled.guard(&task.source, &task.destination, Effect::Relink, options)?;
         if task.destination.symlink_metadata().is_ok() {
-            std::fs::remove_file(&task.destination)?;
+            clear_destination(&task.source, &task.destination, options)
+                .map_err(|e| e.at(&task.source, &task.destination))?;
         }
         std::fs::hard_link(&task.source, &task.destination)
             .map_err(|e| CopyError::from(e).at(&task.source, &task.destination))?;

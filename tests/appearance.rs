@@ -59,6 +59,7 @@ fn declare(dir: &Path, declaration: &str) {
 
 #[test]
 fn tags_have_the_color_of_the_theme() {
+    // Verifies: CPY-SRS-053
     for binary in BOTH {
         let dir = fixture();
         let args = ["--color=always", "--theme=tokyonight", "-v", "a", "b"];
@@ -103,6 +104,7 @@ fn verbose_names_the_theme_and_what_decided_it() {
 
 #[test]
 fn a_broken_declaration_or_unknown_theme_only_warns() {
+    // Verifies: CPY-SRS-057
     for broken in [
         "[theme",
         "[theme]\nactive = 3\n",
@@ -131,6 +133,7 @@ fn a_pipe_gets_no_word_about_the_theme() {
 
 #[test]
 fn accessible_lines_use_words_instead_of_arrows() {
+    // Verifies: CPY-SRS-055
     for (binary, spoken) in [("copy", "copied"), ("move", "renamed")] {
         let dir = fixture();
         let args = ["--accessible", "-v", "a", "b"];

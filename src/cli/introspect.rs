@@ -7,6 +7,8 @@
 //! disagree with what is accepted. Only what the parser does not know, such as
 //! examples and the shape of the output, is written here.
 
+// Implements: CPY-SRS-052
+
 use crate::cli::output::Format;
 use crate::cli::run::Program;
 use crate::error::CliError;

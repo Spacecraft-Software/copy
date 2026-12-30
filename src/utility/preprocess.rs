@@ -1,3 +1,6 @@
+// Implements: CPY-SRS-002, CPY-SRS-003, CPY-SRS-004, CPY-SRS-007, CPY-SRS-008
+// Implements: CPY-SRS-009, CPY-SRS-011, CPY-SRS-012, CPY-SRS-040
+
 use super::exclude::should_exclude;
 use super::helper::with_parents;
 use crate::cli::args::{CopyOptions, FollowSymlink, SymlinkMode};
@@ -146,6 +149,11 @@ impl CopyPlan {
             )
             .chain(
                 self.hardlinks
+                    .iter()
+                    .map(|t| (t.destination.as_path(), t.source.as_path())),
+            )
+            .chain(
+                self.fifos
                     .iter()
                     .map(|t| (t.destination.as_path(), t.source.as_path())),
             )
@@ -325,6 +333,9 @@ fn dest_is_up_to_date(destination: &Path, src_metadata: &Metadata) -> bool {
     }
 }
 
+/// `--resume`: the destination has the same content as the source. The times of
+/// the files prove nothing about that, so both are read. A pipe or a device is
+/// never the same: reading it here would use up the data to copy.
 pub fn should_skip_file(source: &Path, destination: &Path) -> io::Result<bool> {
     let dest_metadata = match std::fs::metadata(destination) {
         Ok(meta) => meta,
@@ -333,15 +344,9 @@ pub fn should_skip_file(source: &Path, destination: &Path) -> io::Result<bool> {
 
     let src_metadata = std::fs::metadata(source)?;
 
-    if dest_metadata.len() != src_metadata.len() {
+    let are_files = src_metadata.is_file() && dest_metadata.is_file();
+    if !are_files || dest_metadata.len() != src_metadata.len() {
         return Ok(false);
-    }
-
-    if let (Ok(src_modified), Ok(dest_modified)) =
-        (src_metadata.modified(), dest_metadata.modified())
-        && src_modified <= dest_modified
-    {
-        return Ok(true);
     }
 
     let src_checksum = calculate_checksum(source)?;
@@ -377,7 +382,12 @@ fn process_entry(
     let inode_group = None;
 
     #[cfg(unix)]
-    if options.recursive && !metadata.file_type().is_symlink() {
+    if options.recursive
+        && !metadata.file_type().is_symlink()
+        // A link can be made to anything.
+        && options.symbolic_link.is_none()
+        && !options.hard_link
+    {
         use std::os::unix::fs::{FileTypeExt, PermissionsExt};
         let file_type = metadata.file_type();
         if file_type.is_fifo() {

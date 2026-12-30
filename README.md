@@ -76,7 +76,7 @@ A [`guix.scm`](guix.scm) is provided. Guix builds offline, so vendor the crates 
 cargo vendor guix/vendor
 guix build -f guix.scm
 ```
-(Needs a Guix `rust` ≥ 1.85 for edition 2024.)
+(Needs a Guix `rust` ≥ 1.88 for edition 2024.)
 
 ### Optional SELinux Support
 
@@ -160,7 +160,7 @@ Copy Behavior:
   -v, --verbose            Print each 'src' -> 'dst' as it is copied
   -u, --update             Copy only when SOURCE is newer than DEST or DEST is missing
   -n, --no-clobber         Never overwrite an existing file
-      --resume             Resume interrupted transfers (checksum verified)
+      --resume             Resume interrupted transfers (compares the content)
   -f, --force              Remove and retry if destination cannot be opened
       --yes                Overwrite existing files without asking
   -i, --interactive        Ask before each overwrite (the default); wins over --yes
@@ -341,8 +341,10 @@ Key options: `-t/--target-directory`, `--yes`, `-i/--interactive`, `-f/--force`,
 
 ## Documentation
 
+- **[Manual](doc/copy.texi)** - Everything in one Texinfo document, with the requirements and interfaces. `make` builds it as Info and HTML
 - **[Configuration Guide](docs/configuration.md)** - Complete config reference
 - **[Benchmarks](docs/benchmarks.md)** - Performance analysis and comparisons
+- **[Dependencies](DEPENDENCIES.md)** - What the programs are built from, and why
 - **[GNU cp compatibility](docs/gnu-compat.md)** - The ported coreutils test suite and the known differences
 - **[Contributing](CONTRIBUTING.md)** - How to contribute
 

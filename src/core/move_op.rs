@@ -7,6 +7,9 @@
 //! means part of a directory must be left behind, the operation falls back to
 //! the shared copy engine and then removes whatever was successfully copied.
 
+// Implements: CPY-SRS-021, CPY-SRS-022, CPY-SRS-023, CPY-SRS-024, CPY-SRS-036
+// Implements: CPY-SRS-037, CPY-SRS-038
+
 use crate::cli::args::BackupMode;
 use crate::cli::move_args::MoveOptions;
 use crate::core::copy::copy;
@@ -212,7 +215,11 @@ pub fn move_multiple(
             Some(name) if moved_names.contains(name) => {
                 Err(conflict(source, &destination.join(name), JUST_MOVED))
             }
-            _ => move_one(source, &destination, options, &consent),
+            // Moving a source can break the way to the destination, when that
+            // leads through a symlink. A file would then be renamed onto the
+            // destination itself, and the next one would replace it.
+            _ => require_directory(&destination)
+                .and_then(|()| move_one(source, &destination, options, &consent)),
         };
         match result {
             Ok(true) => moved_names.extend(source.file_name().map(OsStr::to_os_string)),

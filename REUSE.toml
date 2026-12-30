@@ -64,6 +64,7 @@ SPDX-License-Identifier = "MIT"
 path = [
   "flake.lock",
   "Cargo.lock",
+  "fuzz/Cargo.lock",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Mohamed Hammad <Mohamed.Hammad@SpacecraftSoftware.org>"

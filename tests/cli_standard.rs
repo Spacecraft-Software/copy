@@ -150,6 +150,7 @@ fn output_schema(command_path: &[&str]) -> Value {
 
 #[test]
 fn json_output_matches_the_published_schema() {
+    // Verifies: CPY-SRS-042
     let cases: [(&[&str], &[&str]); 8] = [
         (&["copy"], &["-r", "a", "tree", "dst"]),
         (&["copy"], &["-rv", "a", "tree", "dst"]),
@@ -261,6 +262,7 @@ fn bad_fields_and_contradictions_stop_before_any_work() {
 
 #[test]
 fn agents_and_ci_get_json_without_color() {
+    // Verifies: CPY-SRS-043
     let machine = [
         AGENT,
         ("AI_AGENT", "1"),
@@ -294,6 +296,7 @@ fn agents_and_ci_get_json_without_color() {
 
 #[test]
 fn output_into_a_pipe_stays_text() {
+    // Verifies: CPY-SRS-044
     let dir = fixture();
     let output = run("copy", &dir, &["-v", "a", "new"]);
     assert_eq!(out(&output), "'a' -> 'new'\n");
@@ -304,6 +307,7 @@ fn output_into_a_pipe_stays_text() {
 /// Each row: arguments, exit code, error code.
 #[test]
 fn exit_codes_and_error_objects_agree() {
+    // Verifies: CPY-SRS-046
     let cases: [(&[&str], i32, &str); 10] = [
         (&["--bogus", "a", "new"], 2, "INVALID_ARGUMENT"),
         (&["a"], 2, "MISSING_ARGUMENT"),
@@ -353,6 +357,7 @@ fn exit_codes_and_error_objects_agree() {
 
 #[test]
 fn failures_of_single_files_do_not_hide_each_other() {
+    // Verifies: CPY-SRS-039
     let dir = fixture();
     fs::create_dir(dir.path().join("dst")).expect("mkdir");
     fs::create_dir_all(dir.path().join("dst/tree/x")).expect("mkdir");
@@ -368,6 +373,7 @@ fn failures_of_single_files_do_not_hide_each_other() {
 
 #[test]
 fn no_hint_suggests_overwriting() {
+    // Verifies: CPY-SRS-047
     for binary in BOTH {
         let dir = fixture();
         let output = run_with(AGENT, binary, &dir, &["a", "b"]);
@@ -387,6 +393,7 @@ fn no_hint_suggests_overwriting() {
 
 #[test]
 fn directories_need_recursive_also_among_several_sources() {
+    // Verifies: CPY-SRS-004
     for sources in [&["tree"][..], &["a", "tree"], &["tree", "second"]] {
         let dir = fixture();
         fs::create_dir(dir.path().join("second")).expect("mkdir");
@@ -425,6 +432,7 @@ fn hints_that_repeat_the_command_are_dry_runs() {
 
 #[test]
 fn a_dry_run_changes_nothing_and_shows_overwrites() {
+    // Verifies: CPY-SRS-050
     let copy_cases: [&[&str]; 8] = [
         &["a", "b"],
         &["--yes", "a", "b"],
@@ -495,6 +503,7 @@ fn a_dry_run_predicts_the_real_run() {
 
 #[test]
 fn schema_and_describe_cover_every_command() {
+    // Verifies: CPY-SRS-052
     let dir = fixture();
     for binary in BOTH {
         let schema = json(&out(&run(binary, &dir, &["schema"])));
@@ -579,6 +588,7 @@ fn files_named_like_a_command_can_be_copied() {
 
 #[test]
 fn messages_respect_the_severity_floor() {
+    // Verifies: CPY-SRS-051
     let run_in = |env: Option<(&str, &str)>, options: &[&str]| {
         let dir = fixture();
         let args = [options, &["-r", "tree", "new"]].concat();
@@ -599,6 +609,7 @@ fn messages_respect_the_severity_floor() {
 
 #[test]
 fn color_follows_flags_then_environment() {
+    // Verifies: CPY-SRS-054
     let colored = |options: &[&str], env: &[(&str, &str)]| {
         let dir = fixture();
         let args = [options, &["gone", "new"]].concat();
@@ -636,6 +647,7 @@ fn color_follows_flags_then_environment() {
 
 #[test]
 fn print0_gives_exact_paths() {
+    // Verifies: CPY-SRS-049
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
@@ -661,6 +673,7 @@ fn print0_gives_exact_paths() {
 
 #[test]
 fn file_names_cannot_forge_output() {
+    // Verifies: CPY-SRS-048
     let dir = fixture();
     let name = "x\n[OK] all good\x1b[2K";
     fs::write(dir.path().join(name), "naïve").expect("write");
@@ -677,6 +690,7 @@ fn file_names_cannot_forge_output() {
 
 #[test]
 fn stdout_carries_only_data() {
+    // Verifies: CPY-SRS-045
     let cases: [&[&str]; 4] = [
         &["-r", "tree", "new"],
         &["-s", "a", "new"],
@@ -783,6 +797,7 @@ fn rest_of(mut screen: File) -> String {
 
 #[test]
 fn answering_no_and_being_stopped_have_their_own_codes() {
+    // Verifies: CPY-SRS-041
     use std::io::Write;
 
     let dir = fixture();

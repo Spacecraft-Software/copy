@@ -1,0 +1,378 @@
+\input texinfo   @c -*- texinfo -*-
+@c SPDX-FileCopyrightText: 2026 Mohamed Hammad <Mohamed.Hammad@SpacecraftSoftware.org>
+@c SPDX-License-Identifier: CC-BY-SA-4.0
+@c %**start of header
+@setfilename copy.info
+@documentencoding UTF-8
+@documentlanguage en
+@set VERSION 0.2.1
+@set UPDATED 2026-12-30
+@settitle copy and move @value{VERSION}
+@c %**end of header
+
+@copying
+This manual is for @command{copy} and @command{move} (version @value{VERSION},
+updated @value{UPDATED}).
+
+Copyright @copyright{} 2026 Mohamed Hammad & Spacecraft Software.
+
+@quotation
+This document is licensed under the Creative Commons Attribution-ShareAlike
+4.0 International License (CC-BY-SA-4.0).  To view a copy of this license,
+visit @url{https://creativecommons.org/licenses/by-sa/4.0/}.
+@end quotation
+@end copying
+
+@dircategory Spacecraft Software
+@direntry
+* copy: (copy).                 Copy files and directories in parallel.
+* move: (copy)Moving.           Move or rename files and directories.
+@end direntry
+
+@titlepage
+@title copy and move
+@subtitle For version @value{VERSION}
+@author Mohamed Hammad
+@page
+@vskip 0pt plus 1filll
+@insertcopying
+
+Maintained by Mohamed Hammad
+@email{Mohamed.Hammad@@SpacecraftSoftware.org}.
+@*
+@uref{https://github.com/UnbreakableMJ/copy}
+@end titlepage
+
+@contents
+
+@ifnottex
+@node Top
+@top copy and move
+
+@insertcopying
+@end ifnottex
+
+@menu
+* Introduction::        What the programs do.
+* Copying::             Using @command{copy}.
+* Moving::              Using @command{move}.
+* Overwriting::         When the programs ask, and how to answer.
+* Scripts and Agents::  Output for programs, and exit codes.
+* Configuration::       Setting defaults.
+* Colors and Accessibility::  Themes, and output for screen readers.
+* Differences from cp and mv::  What a @command{cp} user will notice.
+* Needs::               What the programs are for.
+* Requirements::        What the programs do, in statements that are checked.
+* Interfaces::          What other programs can rely on.
+* Index::               Complete index.
+@end menu
+
+@node Introduction
+@chapter Introduction
+
+@cindex introduction
+@command{copy} copies files and directories, and @command{move} moves or renames
+them.  They take the place of @command{cp} and @command{mv} and use the same
+option names, with one large difference: neither of them replaces an existing
+file before you have agreed to it.
+
+@command{copy} works on several files at once, can continue an interrupted job,
+and lets the file system share data between copies where it can do so.
+
+Both are a fork of @command{cpx} by Bhuminjay Soni.  They run on Linux.  The file
+@file{README.md} explains how to install them.
+
+@node Copying
+@chapter Copying
+
+@cindex copying
+@example
+copy @var{option}@dots{} @var{source}@dots{} @var{destination}
+copy @var{option}@dots{} -t @var{directory} @var{source}@dots{}
+@end example
+
+If @var{destination} is a directory, each source is placed inside it.
+
+@example
+copy notes.txt notes-old.txt      # one file
+copy a.txt b.txt backup/          # several files into a directory
+copy -r project/ /mnt/backup/     # a directory with all it holds
+copy -r --resume data/ /mnt/disk/ # continue an interrupted copy
+@end example
+
+The most used options are these.  @code{copy --help} lists all of them.
+
+@table @code
+@item -r
+@itemx --recursive
+Copy directories with all they hold.  Without it, a directory is refused.
+@item -a
+@itemx --archive
+The same as @code{-r --no-dereference --preserve=all}.
+@item -e @var{pattern}
+@itemx --exclude=@var{pattern}
+Leave out what matches, such as @code{'*.log'} or @code{node_modules}.
+@item --resume
+Skip files that are already there with the same content.  Files of the same size
+are read on both sides to find out.
+@item -u
+@itemx --update
+Copy only what is newer than the destination, or missing there.
+@item -p
+@itemx --preserve=@var{attributes}
+Keep @code{mode}, @code{ownership}, @code{timestamps}, @code{links},
+@code{context} or @code{xattr}, or @code{all} of them.
+@item -s
+@itemx --symbolic-link
+@itemx -l
+@itemx --link
+Make symbolic links, or hard links, instead of copies.
+@item -j @var{n}
+Work on @var{n} files at once.  The default is 4.
+@item --dry-run
+Show what would be done, and change nothing.
+@end table
+
+@cindex named pipes
+A named pipe is read like a file, so @code{copy pipe file} waits for its data.
+With @option{-r} the pipe itself is made again.
+
+@cindex backup
+@node Moving
+@chapter Moving
+
+@cindex moving
+@cindex renaming
+@example
+move @var{option}@dots{} @var{source}@dots{} @var{destination}
+move @var{option}@dots{} -t @var{directory} @var{source}@dots{}
+@end example
+
+On one file system, @command{move} renames, which takes no time and cannot stop
+halfway.  Between file systems it copies first.  The source is removed only after
+the whole copy is in place, so an interruption leaves you with the source.
+
+With @option{--exclude}, the paths that match stay in the source directory.
+
+A directory at the destination is never replaced unless it is empty.
+
+@node Overwriting
+@chapter Overwriting
+
+@cindex overwriting
+@cindex questions
+Before an existing file is replaced, both programs ask:
+
+@example
+overwrite 'notes.txt'? [y/N]
+@end example
+
+Only @kbd{y} or @kbd{yes} replaces the file.  Enter and anything else keep it.
+@command{copy} asks all its questions before it starts, and @command{move} asks
+them before the first rename.
+
+@table @code
+@item --yes
+Replace without asking.  No other option and no configuration file does this.
+@item -i
+@itemx --interactive
+Ask also when @option{--yes} is given.
+@item -n
+@itemx --no-clobber
+Keep every existing file, without a question.
+@item -b
+@itemx --backup=@var{mode}
+Keep what is replaced under a backup name such as @file{notes.txt~}.  The mode is
+@code{simple}, @code{numbered}, @code{existing} or @code{none}.
+@item -f
+@itemx --force
+Remove a destination that cannot be opened, and try again.  It does not answer
+the question.
+@end table
+
+Without a terminal, or under a coding agent or a CI job, nobody can answer.  The
+programs then exit with code 2 and have changed nothing.
+
+@node Scripts and Agents
+@chapter Scripts and Agents
+
+@cindex scripts
+@cindex JSON
+@cindex agents
+Results go to standard output, and messages, questions and progress go to
+standard error.  A pipe gets the same text as a terminal, without color.
+@option{--json} prints a JSON document instead, and @option{--format} also knows
+@code{jsonl}, @code{yaml} and @code{csv}.  JSON is the default when
+@env{AI_AGENT} or @env{AGENT} is set, or @env{CI} is true.
+
+@example
+copy --dry-run -r site/ /srv/www/
+copy --json --fields files,bytes_total -r src/ dst/
+copy --print0 -r src/ dst/ | xargs -0 ls -l
+@end example
+
+An error has a code and a hint, which is a command that is safe to run:
+
+@example
+[ERROR] source `notes.txt` does not exist
+  hint: ls -la .
+@end example
+
+@cindex exit codes
+@anchor{Exit codes}
+@table @asis
+@item 0
+Done, or skipped as asked.
+@item 1
+Another failure, or you declined to replace a file.
+@item 2
+Wrong usage, or @option{--yes} is needed.  Nothing was changed.
+@item 3
+A file or directory does not exist.
+@item 4
+Permission denied.
+@item 5
+Conflict, such as copying a file onto itself.
+@item 130, 143
+Stopped by Ctrl-C or by a termination signal.
+@end table
+
+After a code from 3 on, some items may have been copied.  The messages name
+those that were not.
+
+@node Configuration
+@chapter Configuration
+
+@cindex configuration
+Defaults come from up to three files.  A later one wins over an earlier one, and
+the command line wins over all of them:
+
+@enumerate
+@item
+@file{/etc/copy/copyconfig.toml}
+@item
+@file{~/.config/copy/copyconfig.toml}
+@item
+@file{copyconfig.toml} in the current directory
+@end enumerate
+
+@example
+copy config init    # write a file with the defaults
+copy config show    # show the settings in effect
+copy config path    # show which files are read
+@end example
+
+@option{--config=@var{path}} reads only that file, and @option{--no-config} reads
+none.  A file with a mistake in it stops the program.  The file
+@file{docs/configuration.md} explains every setting.
+
+@node Colors and Accessibility
+@chapter Colors and Accessibility
+
+@cindex themes
+@cindex color
+Colors come from a Steelbore theme.  @option{--theme=@var{name}} chooses one for a
+single run, and @env{SPACECRAFT_THEME} or @file{~/.config/steelbore/theme.toml}
+for every run.  @env{NO_COLOR} and @option{--no-color} turn color off.  No message
+depends on color: each starts with @code{[ERROR]}, @code{[WARN]}, @code{[OK]} or
+@code{[INFO]}.
+
+@cindex accessibility
+@cindex screen readers
+@option{--accessible} is for screen readers and speech synthesizers.  Progress
+becomes a plain line such as @samp{Copying: 40%}, and words take the place of
+symbols.  To keep it on, set @env{SPACECRAFT_A11Y} to @code{1}.
+
+@node Differences from cp and mv
+@chapter Differences from @command{cp} and @command{mv}
+
+@cindex cp, differences from
+@itemize
+@item
+An existing file is replaced only after a yes, or with @option{--yes}.
+@item
+@code{copy -r src dest} always makes @file{dest/src}, also when @file{dest} does
+not exist yet.  @code{copy -r src/. dest} copies the contents into @file{dest}.
+@item
+A symbolic link on the command line is copied as a link.  @option{-L} or
+@option{-H} follows it.
+@item
+Mode, ownership and times are kept without an option.
+@item
+Failures have different exit codes.  @xref{Exit codes}.
+@end itemize
+
+The file @file{docs/gnu-compat.md} has the full list, with the options that
+@command{copy} does not have.
+
+@include requirements.texi
+
+@node Interfaces
+@chapter Interfaces
+
+@cindex interfaces
+What other programs can rely on.  A @dfn{stable} interface changes in an
+incompatible way only with a new major version of the programs, after a notice in
+@file{CHANGELOG.md}.  An @dfn{internal} one can change at any time.
+
+@table @asis
+@item Command line, version 1, stable
+The names and meanings of options, the order of arguments, and the exit codes
+(@pxref{Exit codes}).  Wrong usage exits with 2 and changes nothing.  The words
+@code{config}, @code{schema} and @code{describe} are commands only as the first
+word; @file{./schema} is a file.  Used by: shell scripts.
+
+@item Machine-readable output, version 1, stable
+The documents of @option{--json} and @option{--format}, and the errors on standard
+error in the same formats.  They are UTF-8, sizes are in bytes, and times are ISO
+8601 in UTC.  New fields can be added.  @code{copy schema} and @code{move schema}
+print the JSON Schema, which the tests hold the output against.  A path that is
+not valid UTF-8 is shown with replacement characters; @option{--print0} gives the
+exact bytes.  Used by: coding agents and CI jobs.
+
+@item Text output, version 1, stable in part
+The @option{-v} lines on standard output, @samp{'a' -> 'b'}, are stable.  The
+wording of messages, questions and progress is internal.  Used by: scripts that
+read @samp{cp -v}.
+
+@item Configuration file, version 1, stable
+@file{copyconfig.toml}, in TOML.  @code{copy config init} writes a file with every
+key.  A file that cannot be read or parsed is an error, and nothing is copied.
+Used by: users and administrators.
+
+@item Theme declaration, stable
+@file{theme.toml} in @file{~/.config/steelbore} and @file{/etc/steelbore}, as the
+Steelbore Standard defines it.  The programs only read it, and pass over what they
+cannot use with a warning.  Used by: Steelbore OS.
+
+@item Environment variables, version 1, stable
+Read, never set.  @env{AI_AGENT} and @env{AGENT} count when they are not empty,
+and @env{CI} when it is not empty, @code{false} or @code{0}: JSON, and no
+questions.  @env{NO_COLOR}, @env{FORCE_COLOR}, @env{CLICOLOR}, @env{TERM} and @env{COLORTERM}: color.  @env{SPACECRAFT_THEME} and
+@env{SPACECRAFT_A11Y}: theme and accessible mode.  @env{GTK_MODULES}: a running
+screen reader gets a hint about accessible mode.  @env{CLAUDECODE},
+@env{CURSOR_AGENT} and @env{GEMINI_CLI}: the agent's name in JSON output.  @env{HOME} and
+@env{XDG_CONFIG_HOME}: where the user's files are.
+
+@item File system, version 1, stable
+Writes go to the destination.  Backups are named @file{@var{name}~} or
+@file{@var{name}.~@var{n}~} and stand beside the file that was replaced.  A copy
+that is interrupted can leave a file that is not complete; @option{--resume}
+finds and replaces it.  A move between file systems works in a temporary
+directory beside the destination and removes it at the end.  @code{copy config
+init} writes the user's configuration file.  Used by: backup scripts.
+
+@item Rust library, internal
+The crate exposes modules so that both programs and the tests can share them.
+Nothing else is meant to use them.
+
+@item Network and other processes
+None.  The programs open no connection and start no other program.
+@end table
+
+@node Index
+@unnumbered Index
+
+@printindex cp
+
+@bye

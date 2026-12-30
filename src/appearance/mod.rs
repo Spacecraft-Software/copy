@@ -8,6 +8,8 @@
 //! terminal's own color and only tags, headings and the progress bar use the
 //! theme.
 
+// Implements: CPY-SRS-054, CPY-SRS-055, CPY-SRS-057
+
 mod table;
 
 use serde::Deserialize;
@@ -432,6 +434,7 @@ mod tests {
 
     #[test]
     fn an_unusable_theme_name_is_passed_over_with_a_warning() {
+        // Verifies: CPY-SRS-057
         for slug in ["nope", "true", "solarized-dark", "steelbore-classic"] {
             let inputs = Inputs {
                 flag: theme(slug),

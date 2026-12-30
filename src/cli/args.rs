@@ -1,3 +1,5 @@
+// Implements: CPY-SRS-061
+
 use crate::appearance::Preferences;
 use crate::cli::introspect::{LONG_VERSION, help_footer};
 use crate::cli::output::OutputArgs;

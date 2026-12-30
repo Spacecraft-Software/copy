@@ -3,6 +3,8 @@
 
 //! The output options that every command shares, and how they are settled.
 
+// Implements: CPY-SRS-032, CPY-SRS-043, CPY-SRS-044, CPY-SRS-051, CPY-SRS-054
+
 use crate::appearance::Preferences;
 use crate::cli::invocation::Invocation;
 use crate::error::{CliError, CliResult};
